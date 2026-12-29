@@ -41,6 +41,7 @@ from .dispute_reasons import (
     lookup_dispute_reason,
 )
 from .resources.auth import (
+    CLAIM_STATEMENT,
     LOGIN_STATEMENT,
     REVOKE_ALL_STATEMENT,
     WALLET_LINK_STATEMENT,
@@ -89,6 +90,7 @@ from .webhook_signature import (
 )
 
 __all__ = [
+    "CLAIM_STATEMENT",
     "ChainStablecoins",
     "DISPUTE_CLOSE_REASONS",
     "DISPUTE_OPEN_REASONS",

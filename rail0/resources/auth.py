@@ -14,11 +14,36 @@ from .types import Nonce, Session
 LOGIN_STATEMENT = "Sign in to RAIL0"
 WALLET_LINK_STATEMENT = "Add this wallet to your RAIL0 account"
 REVOKE_ALL_STATEMENT = "Sign out of RAIL0 everywhere"
+CLAIM_STATEMENT = "Claim this RAIL0 merchant account with this wallet"
 
 
 class SiweProof(TypedDict):
     message: str
     signature: str
+
+
+class SignupRequest(TypedDict):
+    name: str
+    """The account's name, at most 100 characters. Unique among accounts."""
+    email: str
+    """Where the link is sent."""
+    address: str
+    """The merchant's wallet: the claim must be signed by it."""
+
+
+class SignupResult(TypedDict):
+    status: str
+    """Always ``check_your_email``, also when the email already has an account."""
+
+
+class ClaimRequest(TypedDict):
+    token: str
+    """What follows ``#`` in the emailed link."""
+    message: str
+    """The signed EIP-4361 message, with ``CLAIM_STATEMENT``."""
+    signature: str
+    terms_version: str
+    """The version of the terms the merchant accepted."""
 
 
 class LogoutResult(TypedDict):
@@ -74,7 +99,7 @@ class AuthResource:
 
     def get_nonce(self) -> Nonce:
         """POST /auth/nonces: a single-use nonce."""
-        return cast(Nonce, self._http.post("/auth/nonces", {}))
+        return cast(Nonce, self._http.post("/auth/nonces", {}, key="nonce"))
 
     def verify(self, message: str, signature: str) -> Session:
         """POST /auth: exchange a signed message for a session.
@@ -86,7 +111,8 @@ class AuthResource:
         ``account_id`` is None when the wallet belongs to no account (a buyer).
         """
         session = cast(
-            Session, self._http.post("/auth", {"message": message, "signature": signature})
+            Session,
+            self._http.post("/auth", {"message": message, "signature": signature}, key="token"),
         )
         self._http.set_auth_token(session["token"])
         return session
@@ -109,6 +135,47 @@ class AuthResource:
         """
         return self._sign_proof(private_key, domain, chain_id, WALLET_LINK_STATEMENT)
 
+    def signup(self, params: SignupRequest) -> SignupResult:
+        """POST /signup: ask for a merchant account. The gateway emails a link to claim it.
+
+        It is sent without this client's session: with an operator's one the same route is an
+        invite. 404 ``unknown_route`` where the gateway has sign-ups off.
+        """
+        return cast(SignupResult, self._http.post("/signup", params, anonymous=True))
+
+    def claim(self, params: ClaimRequest) -> Session:
+        """POST /claim: create the account with the emailed link and a proof by its wallet.
+
+        The wallet is the one the sign-up named (422 ``signer_mismatch``). This client then
+        holds the new session, as after ``verify``. A repeat with the same link signs in again.
+        """
+        session = cast(Session, self._http.post("/claim", params, key="token", anonymous=True))
+        self._http.set_auth_token(session["token"])
+        return session
+
+    def claim_with_key(
+        self,
+        private_key: PrivateKey,
+        domain: str,
+        *,
+        token: str,
+        terms_version: str,
+        chain_id: int = 1,
+    ) -> Session:
+        """Nonce, message, signature and ``claim`` in one call, as ``login`` does for ``verify``.
+
+        ``private_key`` is the one of the wallet the sign-up named.
+        """
+        proof = self._sign_proof(private_key, domain, chain_id, CLAIM_STATEMENT)
+        return self.claim(
+            {
+                "token": token,
+                "message": proof["message"],
+                "signature": proof["signature"],
+                "terms_version": terms_version,
+            }
+        )
+
     def logout(self) -> LogoutResult:
         """POST /auth/logout: end the session of the token this client carries.
 
@@ -123,7 +190,7 @@ class AuthResource:
         not tell which tokens are live. On 503 ``token_store_unavailable`` the token is still
         usable: retry.
         """
-        self._http.post("/auth/revoke", {"token": token})
+        self._http.post("/auth/revoke", {"token": token}, expect=None)
 
     def revoke_all(
         self, private_key: PrivateKey, domain: str, chain_id: int = 1

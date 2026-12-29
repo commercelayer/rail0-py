@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import respx
 
-from rail0 import Rail0Client, resolve_chain
+from rail0 import Rail0Client, UnexpectedResponseError, resolve_chain
 
 TX: Any = {"signed_transaction": "0x1"}
 HASH: Any = {"transaction_hash": "0x2"}
@@ -106,20 +106,86 @@ CASES: list[Case] = [
 ]  # fmt: skip
 
 
+#: The last segment of the routes that answer an array.
+LISTS = {
+    "blockchains", "tokens", "disputes", "events", "payment_methods", "wallets", "webhooks",
+    "event_callbacks", "payments", "transactions", "payout_destinations", "payouts", "timeseries",
+    "breakdown",
+}  # fmt: skip
+#: The objects without an id, or another field, to insist on.
+KEYLESS = {
+    "/health", "/auth/logout", "/accounts/a/wallets/w/balances", "/accounts/a/wallets/w/tokens",
+    "/accounts/a/wallets/w/tokens/t/enable", "/accounts/a/wallets/w/tokens/t/disable",
+    "/webhooks/w/test", "/webhooks/w/event_callbacks/e/redeliver",
+    "/payments/p/refund/prepare", "/payout_destinations/d/reserves", "/analytics/summary",
+}  # fmt: skip
+#: Only the success of these counts.
+NO_ANSWER = {
+    "POST /auth/revoke", "DELETE /accounts/a/wallets/w", "DELETE /accounts/a/wallets/w/tokens/t",
+    "DELETE /webhooks/w",
+}  # fmt: skip
+
+
+def is_list(case: Case) -> bool:
+    return case[1] == "GET" and case[2].split("?")[0].split("/")[-1] in LISTS
+
+
+def answer(case: Case) -> Any:
+    return [] if is_list(case) else {"id": "x", "nonce": "n"}
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c[1]} {c[2]}")
 @respx.mock
 def test_route(client: Rail0Client, case: Case) -> None:
     call, method, target, body = case
-    route = respx.route().respond(json=[])
+    route = respx.route().respond(json=answer(case))
     call(client)
     request = route.calls.last.request
     assert (request.method, request.url.raw_path.decode()) == (method, target)
     assert (json.loads(request.content) if request.content else None) == body
 
 
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c[1]} {c[2]}")
+@respx.mock
+def test_an_answer_of_another_shape_is_an_error(client: Rail0Client, case: Case) -> None:
+    call, method, target, _ = case
+    route = target.split("?")[0]
+    bodies = ["<h1>Maintenance</h1>", '{"id']
+    if f"{method} {route}" not in NO_ANSWER:
+        bodies += ["null", '"x"', "3", '{"id": "x"}' if is_list(case) else '[{"id": "x"}]']
+        if not is_list(case) and route not in KEYLESS:
+            bodies += ["{}", '{"error": "Maintenance"}', '{"id": null, "nonce": ""}']
+    mock = respx.route()
+    for count, body in enumerate(bodies, 1):
+        mock.respond(text=body)
+        with pytest.raises(UnexpectedResponseError) as info:
+            call(client)
+        err = info.value
+        assert mock.call_count == count, body
+        assert (err.status, err.method, err.path) == (200, method, route)
+        assert ("may have been carried out" in str(err)) == (method != "GET")
+        assert "aintenance" not in str(err)
+
+
+@respx.mock
+def test_phase_1_of_a_refund_has_no_id(client: Rail0Client) -> None:
+    respx.route().respond(json={"signing_payload": {"a": 1}})
+    phase1 = client.payments.refund_prepare("p", {"amount": "1"})
+    assert "signing_payload" in phase1
+    with pytest.raises(UnexpectedResponseError):
+        client.payments.refund_prepare("p", {"amount": "1", "signature": "0x"})
+
+
+@respx.mock
+def test_a_list_keeps_what_it_does_not_know(client: Rail0Client) -> None:
+    rows = [{"id": "x", "status": "brand_new", "later": {"a": 1}}, {}]
+    respx.route().respond(json=rows)
+    assert client.payments.list()["data"] == rows
+
+
 @respx.mock
 def test_idempotency_key(client: Rail0Client) -> None:
-    route = respx.route().respond(json={})
+    route = respx.route().respond(json={"id": "x"})
     calls: list[Callable[[], Any]] = [
         lambda: client.payments.create(BODY, idempotency_key="k"),
         lambda: client.payments.prepare("p", "void", idempotency_key="k"),

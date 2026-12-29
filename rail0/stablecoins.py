@@ -212,7 +212,7 @@ stablecoins: dict[str, ChainStablecoins] = {
         chain_id=42220,
         tokens={
             "USDC": StablecoinInfo(
-                address="0xCeBa9300f2b948710d2De3250B7ad3E4AFB0e50a",
+                address="0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
                 decimals=6,
                 eip3009=True,
                 eip2612=False,

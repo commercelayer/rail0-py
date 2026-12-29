@@ -96,6 +96,8 @@ def test_stablecoins() -> None:
 
 
 def test_stablecoin_addresses_are_checksummed() -> None:
+    celo = stablecoins["celo"].tokens["USDC"].address
+    assert celo.lower() == "0xceba9300f2b948710d2653dd7b07f33a8b32118c"
     for name, chain in stablecoins.items():
         for symbol, token in chain.tokens.items():
             assert token.address == checksum_address(token.address), (name, symbol)

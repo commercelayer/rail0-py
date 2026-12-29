@@ -65,7 +65,7 @@ Requests and answers are plain dicts, typed as `TypedDict`s: see [`requests.py`]
 
 ## Payment lifecycle
 
-Every on-chain operation is a **prepare** (returns an `unsigned_transaction`) and a **submit** (answers at once: poll `payments.get` until `in_flight` is false).
+Every on-chain operation is a **prepare** (returns an `unsigned_transaction`) and a **submit** (answers at once: wait with `payments.wait_until_settled`).
 
 | Operation | Who | What it does |
 | --- | --- | --- |
@@ -81,6 +81,13 @@ A **refund** has two prepares: the first returns a `signing_payload`, the second
 
 A wallet that broadcasts by itself (MetaMask) reports the hash instead of submitting: `submit_by_hash`, `dispute_submit_by_hash`, `close_dispute_submit_by_hash`.
 
+```python
+payment = merchant.payments.wait_until_settled(id, timeout=300, interval=3)  # seconds
+payment["status"], payment["last_error_code"]  # settled does not mean successful
+```
+
+It reads the payment until `in_flight` is false. Network errors, 429 and 5xx are tolerated until the timeout. Then it raises `WaitTimeoutError`, with the `last` payment read: the operation may still complete. `payouts.wait_until_settled` does the same until a payout is `confirmed` or `failed`.
+
 An id is the payment's uuid or its `rail0_id`. Pass an `idempotency_key` to a create or a prepare that you may repeat: without it, a prepare repeated after the first transaction was sent opens a second one.
 
 ## Amounts
@@ -94,7 +101,7 @@ to_base_units("1.50", 6)  # "1500000"
 format_amount("1500000", 6)  # "1.5"
 ```
 
-`to_base_units` refuses more decimals than the token has. Payments carry their token's `decimals`.
+`to_base_units` refuses more decimals than the token has, trailing zeros aside. Payments carry their token's `decimals`.
 
 ## Signing
 
@@ -111,6 +118,7 @@ format_amount("1500000", 6)  # "1.5"
 
 - `amount` is required for a capture and a refund. Pass it to `sign_payment` too.
 - The recipient is compared with the payment's `rail0_contract`, which comes from the same gateway: pin the contract address yourself if you need more.
+- `max_fee_wei` caps the network fee, on `sign_transaction`, `sign_payout_transaction` and the payout helpers. It is compared with gas limit × maximum fee per gas, in the base unit of the chain's native token. On Arc that is USDC with 18 decimals: `max_fee_wei=50000000000000000` is 0.05 USDC. Without it the fee is not checked.
 - For a key that is not local (a KMS, a browser wallet), run the checks alone: `verify_signing_payload`, `verify_unsigned_transaction`, `verify_payout_transaction`.
 
 ## Client
@@ -130,17 +138,29 @@ client = Rail0Client(
 
 The client keeps its connections open: use it in a `with`, or `close()` it.
 
-**A write is never repeated after a network error.** It may have been carried out although no answer came back: read the payment or the payout before sending it again. A success whose body is lost raises an `httpx.TransportError` instead of returning nothing.
+**A write is never repeated after a network error.** It may have been carried out although no answer came back: read the payment or the payout before sending it again. A success whose body is lost raises an `httpx.TransportError` instead of returning nothing, and one whose body is not what the call expects raises an `UnexpectedResponseError`.
 
 `retry_on_429` covers writes too, because the gateway refuses those requests before running them. It is off by default since the wait blocks the caller.
 
-`logger=debug_logger` prints every request **with its bodies**, tokens and signed transactions included. Use it only in development.
+`logger=debug_logger` prints every request with its bodies. Tokens, secrets, signatures and signed messages and transactions are masked, but use it only in development. A logger of your own gets the **real** bodies, secrets included. An exception it raises is ignored: it never changes the outcome of a request.
 
 ### Sessions
 
 `auth.login(key, domain)` signs in and installs the token on the client. With a wallet elsewhere, build the text with `build_siwe_message` and pass its signature to `auth.verify`, which installs the token too. Use a client per signed-in wallet.
 
 `auth.logout()` ends the client's session, `auth.revoke(token)` any token you hold, `auth.revoke_all(key, domain)` every session of a wallet.
+
+### Sign-up
+
+```python
+client.auth.signup({"name": "Shop", "email": "shop@example.com", "address": wallet_address})
+# The gateway emails a link, whatever the address: the token is what follows the "#".
+session = client.auth.claim_with_key(
+    WALLET_KEY, "api.rail0.xyz", token=token, terms_version="2026-01"
+)
+```
+
+The claim is signed by the wallet the sign-up named. It creates the account and signs the client in, as `login` does. With a wallet elsewhere, sign a message with `CLAIM_STATEMENT` and pass it to `auth.claim`. Both calls are sent without the client's session. `signup` is a 404 where the gateway has sign-ups off.
 
 ### Errors
 
@@ -155,22 +175,23 @@ except Rail0ApiError as err:
     err.detail  # a sentence for the user, also str(err)
     err.hint  # what to do next, when the SDK knows it
     err.retry_after  # seconds, on a 429
+    err.body  # the whole answer: payout_in_progress adds the payout_id, for example
 ```
 
-Network failures and timeouts are `httpx` exceptions.
+An error that is not the gateway's own, such as a proxy's page, has the code `unknown_error`. Network failures and timeouts are `httpx` exceptions.
+
+`UnexpectedResponseError` is a success the SDK cannot use: not JSON, not a list where one belongs, or an object without its `id` or `token`. It has `status`, `method` and `path`. After a write, the operation may have been carried out: read the resource back before repeating it.
 
 ### Lists
 
-A list returns `{"data": [...], "meta": {...}}`, with `page`, `per_page`, `total` and `total_pages`. Payments and payouts can also be read by cursor, which stays fast on a large collection:
+A list returns `{"data": [...], "meta": {...}}`, with `page`, `per_page`, `total` and `total_pages`. To read a whole collection, use `list_all` on payments and payouts. It reads by cursor, a page at a time, and takes the filters of `list` except `page`:
 
 ```python
-after = ""
-while after is not None:
-    page = client.payments.list(status=["authorized", "partially_captured"], after=after)
-    for payment in page["data"]:
-        ...
-    after = page["meta"].get("next_cursor")
+for payment in client.payments.list_all(status=["authorized", "partially_captured"]):
+    ...
 ```
+
+`events.list_all(after=last_id)` yields the events after the last one you handled, and ends when none is waiting. To page by hand, start with `after=""` and pass `meta["next_cursor"]` until it is absent.
 
 `chains`, `tokens`, `payment_methods` and `analytics` return their answer as it is.
 
@@ -178,16 +199,16 @@ while after is not None:
 
 | | |
 | --- | --- |
-| `client.auth` | `login`, `verify`, `get_nonce`, `prove_address`, `logout`, `revoke`, `revoke_all` |
-| `client.payments` | `create`, `list`, `get`, `update`, `sign`, `transactions`, `get_transaction`, `redrive`, `disputes`, the prepare and submit of each operation, and the generic `prepare`, `submit`, `submit_by_hash` |
+| `client.auth` | `login`, `verify`, `get_nonce`, `prove_address`, `logout`, `revoke`, `revoke_all`, `signup`, `claim`, `claim_with_key` |
+| `client.payments` | `create`, `list`, `list_all`, `get`, `wait_until_settled`, `update`, `sign`, `transactions`, `get_transaction`, `redrive`, `disputes`, the prepare and submit of each operation, and the generic `prepare`, `submit`, `submit_by_hash` |
 | `client.disputes` | `list` |
 | `client.payment_methods` | `list`: what a merchant accepts. No session needed |
 | `client.accounts` | `get`, `update` |
 | `client.wallets` | `list`, `get`, `create`, `update`, `delete`, `balances`, `add_token`, `remove_token`, `enable_token`, `disable_token` |
 | `client.webhooks` | `list`, `create`, `get`, `update`, `delete`, `enable`, `disable`, `rotate_secret`, `reset_circuit`, `test`, `event_callbacks`, `redeliver` |
-| `client.events` | `list`: the same events, to poll |
+| `client.events` | `list`, `list_all`: the same events, to poll |
 | `client.payout_destinations` | `list`, `create`, `get`, `update`, `delete`, `reserves`, `confirm`, `events` |
-| `client.payouts` | `list`, `get`, `events`, `prepare`, `submit`, `resend`, `cancel`, `submit_by_hash`, `sign_and_submit`, `prepare_and_submit` |
+| `client.payouts` | `list`, `list_all`, `get`, `wait_until_settled`, `events`, `prepare`, `submit`, `resend`, `cancel`, `submit_by_hash`, `sign_and_submit`, `prepare_and_submit` |
 | `client.analytics` | `summary`, `timeseries`, `breakdown` |
 | `client.chains`, `client.tokens` | `list` |
 | `client.health` | `get` |

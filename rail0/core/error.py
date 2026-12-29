@@ -465,8 +465,8 @@ _HINTS: dict[str, str] = {
     ),
     "cancelled": "the payout was cancelled before it was signed — prepare a new one",
     "default_payment_method": (
-        "the wallet's default payment method cannot be unset directly — make another token the "
-        "default first"
+        "the wallet's default payment method cannot be unset, disabled or removed directly — make "
+        "another token the default first"
     ),
     "invalid_payment_windows": (
         "a payment window is out of bounds, or the refund window does not exceed the "

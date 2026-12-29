@@ -5,8 +5,6 @@ authorizes it (funds to escrow) and captures it (escrow to merchant). Instead of
 merchant can void it; once the authorization has expired, either party can release it.
 """
 
-import time
-
 from rail0 import Rail0Client, address_from_private_key, sign_payment, sign_transaction
 
 BASE_URL = "https://api.rail0.xyz"
@@ -16,12 +14,6 @@ AMOUNT = "50.00"
 # Public Hardhat test keys. Never put a real key in the code.
 BUYER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 MERCHANT_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
-
-
-def settle(client: Rail0Client, payment_id: str) -> None:
-    """Wait until no transaction of the payment is on its way."""
-    while client.payments.get(payment_id).get("in_flight"):
-        time.sleep(3)
 
 
 with Rail0Client(BASE_URL) as buyer, Rail0Client(BASE_URL) as merchant:
@@ -50,7 +42,9 @@ with Rail0Client(BASE_URL) as buyer, Rail0Client(BASE_URL) as merchant:
         prepared["unsigned_transaction"], MERCHANT_KEY, payment=payment, operation="authorize"
     )
     merchant.payments.authorize(payment_id, {"signed_transaction": raw})
-    settle(merchant, payment_id)
+    authorized = merchant.payments.wait_until_settled(payment_id)
+    if authorized["status"] != "authorized":  # settled does not mean successful
+        raise SystemExit(f"not authorized: {authorized.get('last_error_code')}")
 
     # 3. The merchant captures, once the goods are on their way.
     prepared = merchant.payments.capture_prepare(payment_id, AMOUNT)
@@ -62,6 +56,4 @@ with Rail0Client(BASE_URL) as buyer, Rail0Client(BASE_URL) as merchant:
         amount=AMOUNT,
     )
     merchant.payments.capture(payment_id, {"signed_transaction": raw})
-    settle(merchant, payment_id)
-
-    print(merchant.payments.get(payment_id)["status"])
+    print(merchant.payments.wait_until_settled(payment_id)["status"])

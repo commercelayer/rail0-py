@@ -126,11 +126,11 @@ class AnalyticsResource:
     ) -> list[AnalyticsBucket]:
         """Payments per time bucket, oldest first."""
         route = "/analytics/timeseries" + _query(filters, interval=interval)
-        return cast(list[AnalyticsBucket], self._http.get(route))
+        return cast(list[AnalyticsBucket], self._http.get(route, expect=list))
 
     def breakdown(
         self, filters: AnalyticsFilters | None = None, *, by: AnalyticsDimension
     ) -> list[AnalyticsRow]:
         """Payments per value of a dimension."""
         route = "/analytics/breakdown" + _query(filters, by=by)
-        return cast(list[AnalyticsRow], self._http.get(route))
+        return cast(list[AnalyticsRow], self._http.get(route, expect=list))

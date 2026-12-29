@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
-import math
+import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any
 from urllib.parse import parse_qs
@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 import httpx
 
 from .backoff import throttle_delay
-from .error import Rail0ApiError
+from .error import Rail0ApiError, UnexpectedResponseError
 
 
 @dataclass
@@ -20,19 +20,20 @@ class LogEntry:
     """One log record emitted by the HTTP client per request attempt.
 
     The bodies are the real ones: a login answer carries the token and a submit the signed
-    transaction. Leave them out of any log you keep.
+    transaction. Leave them out of any log you keep. The ``repr`` has no bodies.
     """
 
     method: str
     url: str
     duration_ms: float
-    request_body: Any = None
+    request_body: Any = field(default=None, repr=False)
     status: int | None = None
     """HTTP status. None when no answer arrived."""
 
-    response_body: Any = None
+    response_body: Any = field(default=None, repr=False)
     error: BaseException | None = None
-    """The network error, or the Rail0ApiError of a non-2xx answer."""
+    """The network error, the Rail0ApiError of a non-2xx answer, or the UnexpectedResponseError
+    of a 2xx the call cannot use."""
 
     attempt: int | None = None
     """1-based attempt number. Set only when retries are on."""
@@ -42,11 +43,33 @@ class LogEntry:
 
 Logger = Callable[[LogEntry], None]
 
+_ADDRESS = re.compile("0x[0-9a-fA-F]{40}")
+_SECRETS = {"token", "shared_secret", "signature", "signed_transaction", "message", "private_key"}
+
+
+def _is_token_address(key: str, value: Any) -> bool:
+    """A payment's ``token`` is a public address, not a secret."""
+    return key == "token" and isinstance(value, str) and _ADDRESS.fullmatch(value) is not None
+
+
+def _masked(value: Any) -> Any:
+    """A copy of a body with the values of the secret keys masked, at any depth."""
+    if isinstance(value, Mapping):
+        return {
+            k: "[redacted]" if k in _SECRETS and not _is_token_address(k, v) else _masked(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_masked(item) for item in value]
+    return value
+
 
 def debug_logger(entry: LogEntry) -> None:
     """Built-in logger that prints one line per attempt, bodies included. For development only.
 
-    Pass to Rail0Client as ``logger=debug_logger``.
+    Tokens, secrets, signatures and signed messages and transactions are masked, by field
+    name. A ``token`` that is an address is not a secret, and is shown. Pass to Rail0Client
+    as ``logger=debug_logger``.
     """
     status = f" {entry.status}" if entry.status is not None else ""
     flag = " ERROR" if entry.error is not None else ""
@@ -55,17 +78,20 @@ def debug_logger(entry: LogEntry) -> None:
         attempt = f" [attempt {entry.attempt}{', retrying' if entry.will_retry else ''}]"
     parts = [f"[rail0]{flag}{attempt} {entry.method}{status} {entry.url} {entry.duration_ms:.0f}ms"]
     if entry.request_body is not None:
-        parts.append(f"→ {entry.request_body}")
+        parts.append(f"→ {_masked(entry.request_body)}")
     if entry.response_body is not None:
-        parts.append(f"← {entry.response_body}")
+        parts.append(f"← {_masked(entry.response_body)}")
     if entry.error is not None:
         parts.append(f"! {entry.error}")
     print(" ".join(parts))
 
 
+#: A longer Retry-After, in seconds, is a mistake and not an instruction.
+_LONGEST_RETRY_AFTER = 86_400
+
 #: The failures after which a read is asked again. RemoteProtocolError is what httpx raises
 #: for a connection dropped before or inside the answer.
-_RETRYABLE = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
+RETRYABLE = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
 
 
 class HttpClient:
@@ -110,32 +136,55 @@ class HttpClient:
 
     def set_auth_token(self, token: str | None) -> None:
         """Set the Bearer token of every later request, or clear it with None."""
-        self._headers = {k: v for k, v in self._headers.items() if k.lower() != "authorization"}
+        headers = _without_authorization(self._headers)
         if token:
-            self._headers["Authorization"] = f"Bearer {token}"
+            headers["Authorization"] = f"Bearer {token}"
+        self._headers = headers
 
-    def get(self, path: str) -> Any:
-        return self._send("GET", path)[0]
+    # `expect` is the JSON type the answer must have, None when only the success matters. `key`
+    # is the field an object is useless without. Anything else is an UnexpectedResponseError.
 
-    def post(self, path: str, body: Any = None, headers: Mapping[str, str] | None = None) -> Any:
-        return self._send("POST", path, body, headers)[0]
+    def get(
+        self,
+        path: str,
+        *,
+        expect: type | None = dict,
+        key: str | None = None,
+        only_within: float | None = None,
+    ) -> Any:
+        """``only_within`` makes it one attempt, of at most those seconds."""
+        return self._send("GET", path, expect=expect, key=key, only_within=only_within)[0]
 
-    def put(self, path: str, body: Any = None) -> Any:
-        return self._send("PUT", path, body)[0]
+    def post(
+        self,
+        path: str,
+        body: Any = None,
+        headers: Mapping[str, str] | None = None,
+        *,
+        expect: type | None = dict,
+        key: str | None = None,
+        anonymous: bool = False,
+    ) -> Any:
+        """``anonymous`` leaves the Authorization header out, whatever session is held."""
+        return self._send("POST", path, body, headers, expect=expect, key=key, anonymous=anonymous)[
+            0
+        ]
 
-    def patch(self, path: str, body: Any = None) -> Any:
-        return self._send("PATCH", path, body)[0]
+    def put(self, path: str, body: Any = None, *, key: str | None = None) -> Any:
+        return self._send("PUT", path, body, key=key)[0]
 
-    def delete(self, path: str) -> Any:
-        return self._send("DELETE", path)[0]
+    def patch(self, path: str, body: Any = None, *, key: str | None = None) -> Any:
+        return self._send("PATCH", path, body, key=key)[0]
+
+    def delete(self, path: str, *, expect: type | None = None, key: str | None = None) -> Any:
+        return self._send("DELETE", path, expect=expect, key=key)[0]
 
     def get_paginated(self, path: str) -> Any:
         """GET a list into ``{"data": [...], "meta": {...}}``.
 
         The gateway answers a bare JSON array and pages in its headers.
         """
-        body, headers = self._send("GET", path)
-        data = body if isinstance(body, list) else []
+        data, headers = self._send("GET", path, expect=list)
 
         def num(name: str, fallback: int) -> int:
             try:
@@ -162,11 +211,21 @@ class HttpClient:
         path: str,
         body: Any = None,
         extra_headers: Mapping[str, str] | None = None,
+        *,
+        expect: type | None = dict,
+        key: str | None = None,
+        anonymous: bool = False,
+        only_within: float | None = None,
     ) -> tuple[Any, httpx.Headers]:
         url = f"{self._base_url}{path}"
+        session = _without_authorization(self._headers) if anonymous else self._headers
+        headers = {**session, **(extra_headers or {})}
+        timeout = self._timeout if only_within is None else min(self._timeout, only_within)
         # retry_on_429 allows one retry on its own: needing max_retries as well would make
         # the flag a silent no-op.
         budget = max(self._max_retries, 1) if self._retry_on_429 else self._max_retries
+        if only_within is not None:
+            budget = 0
         attempts = budget + 1
         content = None if body is None else json.dumps(body).encode()
 
@@ -178,13 +237,11 @@ class HttpClient:
             start = time.monotonic()
 
             try:
-                response = self._exchange(
-                    method, url, content, {**self._headers, **(extra_headers or {})}, entry
-                )
+                response = self._exchange(method, url, content, headers, timeout, entry)
             except httpx.TransportError as err:
                 # Only a read is asked again. A write that got no answer may have been carried
                 # out all the same, and repeating it can do the work twice.
-                retry = method == "GET" and not last and isinstance(err, _RETRYABLE)
+                retry = method == "GET" and not last and isinstance(err, RETRYABLE)
                 self._log(entry, start, error=err, will_retry=retry)
                 if not retry:
                     raise
@@ -192,11 +249,17 @@ class HttpClient:
                 continue
 
             if response.is_success:
-                data = json.loads(response.content) if response.content else None
-                self._log(entry, start, response_body=data)
-                return data, response.headers
+                data, problem = _read(response, expect, key)
+                if problem is None:
+                    self._log(entry, start, response_body=data)
+                    return data, response.headers
+                unexpected = UnexpectedResponseError(
+                    response.status_code, method, path.partition("?")[0], problem
+                )
+                self._log(entry, start, response_body=data, error=unexpected)
+                raise unexpected
 
-            error_body = _error_body(response)
+            error_body = _json(response)
             retry_after = _retry_after(response)
             error = Rail0ApiError(response.status_code, error_body, retry_after)
             # The one retryable status, whatever the method: the gateway refuses it before
@@ -222,6 +285,7 @@ class HttpClient:
         url: str,
         content: bytes | None,
         headers: Mapping[str, str],
+        timeout: float,
         entry: LogEntry,
     ) -> httpx.Response:
         """Send one request and read its whole body within the timeout.
@@ -233,8 +297,10 @@ class HttpClient:
         nothing to say: any other success carries JSON, and returning None would read as
         "done" on a submit and as "no results" on a list.
         """
-        deadline = time.monotonic() + self._timeout
-        request = self._client.build_request(method, url, content=content, headers=headers)
+        deadline = time.monotonic() + timeout
+        request = self._client.build_request(
+            method, url, content=content, headers=headers, timeout=timeout
+        )
         response = self._client.send(request, stream=True)
         entry.status = response.status_code
         chunks = []
@@ -275,18 +341,41 @@ class HttpClient:
         entry.error = error
         if entry.attempt is not None:
             entry.will_retry = will_retry
-        self._logger(entry)
+        try:
+            self._logger(entry)
+        except Exception:
+            # The request is over: a log that fails must not turn a payment that was submitted
+            # into an error, nor hide the error of one that was refused.
+            pass
 
 
-def _error_body(response: httpx.Response) -> dict[str, Any]:
-    """The gateway's ``{code, title, detail}``, or the same shape for a proxy's HTML page."""
+def _without_authorization(headers: Mapping[str, str]) -> dict[str, str]:
+    return {k: v for k, v in headers.items() if k.lower() != "authorization"}
+
+
+def _json(response: httpx.Response) -> Any:
+    """The parsed body, None when it is not JSON (a proxy's HTML page)."""
     try:
-        body = response.json()
+        return json.loads(response.content)
     except ValueError:
-        body = None
-    if isinstance(body, dict) and isinstance(body.get("code"), str):
-        return body
-    return {"code": "unknown_error", "detail": f"HTTP {response.status_code}"}
+        return None
+
+
+def _read(response: httpx.Response, expect: type | None, key: str | None) -> tuple[Any, str | None]:
+    """The parsed body of a success, and what is wrong with it for the call that was made."""
+    data = None
+    if response.content:
+        try:
+            data = json.loads(response.content)
+        except ValueError:
+            return None, "the body is not JSON"
+    if expect is not None and not isinstance(data, expect):
+        return data, f"the body is not {'an array' if expect is list else 'an object'}"
+    if key is not None:
+        value = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(value, str) or not value:
+            return data, f"the body has no {key}"
+    return data, None
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -295,7 +384,7 @@ def _retry_after(response: httpx.Response) -> float | None:
         seconds = float(response.headers.get("retry-after", ""))
     except ValueError:
         return None
-    return seconds if math.isfinite(seconds) else None
+    return seconds if 0 <= seconds <= _LONGEST_RETRY_AFTER else None
 
 
 def _parse_link_header(raw: str) -> dict[str, str]:

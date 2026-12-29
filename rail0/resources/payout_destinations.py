@@ -74,10 +74,12 @@ class PayoutDestinationsResource:
     def create(self, params: CreatePayoutDestinationRequest) -> PayoutDestination:
         """Register a destination for the session's own wallet. One per token and chain (409)."""
         _check(params, create=True)
-        return cast(PayoutDestination, self._http.post("/payout_destinations", params))
+        return cast(PayoutDestination, self._http.post("/payout_destinations", params, key="id"))
 
     def get(self, id: str) -> PayoutDestination:
-        return cast(PayoutDestination, self._http.get(path("/payout_destinations/{}", id)))
+        return cast(
+            PayoutDestination, self._http.get(path("/payout_destinations/{}", id), key="id")
+        )
 
     def update(self, id: str, params: UpdatePayoutDestinationRequest) -> PayoutDestination:
         """Change the label, the minimum or ``active``.
@@ -87,12 +89,16 @@ class PayoutDestinationsResource:
         """
         _check(params, create=False)
         return cast(
-            PayoutDestination, self._http.patch(path("/payout_destinations/{}", id), params)
+            PayoutDestination,
+            self._http.patch(path("/payout_destinations/{}", id), params, key="id"),
         )
 
     def delete(self, id: str) -> PayoutDestination:
         """Remove it from the lists. Its payouts and events stay readable."""
-        return cast(PayoutDestination, self._http.delete(path("/payout_destinations/{}", id)))
+        return cast(
+            PayoutDestination,
+            self._http.delete(path("/payout_destinations/{}", id), expect=dict, key="id"),
+        )
 
     def reserves(self, id: str) -> PayoutReserves:
         """What a payout would keep back in the wallet now, and what is ``available``."""
@@ -101,7 +107,8 @@ class PayoutDestinationsResource:
     def confirm(self, id: str) -> PayoutDestination:
         """State that the VENUE credited the proof: check there, not on chain."""
         return cast(
-            PayoutDestination, self._http.post(path("/payout_destinations/{}/confirm", id), {})
+            PayoutDestination,
+            self._http.post(path("/payout_destinations/{}/confirm", id), {}, key="id"),
         )
 
     def events(

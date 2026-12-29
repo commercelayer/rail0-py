@@ -16,6 +16,8 @@ from .core.backoff import (
 from .core.error import (
     PayoutSubmitError,
     Rail0ApiError,
+    UnexpectedResponseError,
+    WaitTimeoutError,
     describe_error,
 )
 from .core.http import (
@@ -39,6 +41,7 @@ from .dispute_reasons import (
     lookup_dispute_reason,
 )
 from .resources.auth import (
+    CLAIM_STATEMENT,
     LOGIN_STATEMENT,
     REVOKE_ALL_STATEMENT,
     WALLET_LINK_STATEMENT,
@@ -87,6 +90,7 @@ from .webhook_signature import (
 )
 
 __all__ = [
+    "CLAIM_STATEMENT",
     "ChainStablecoins",
     "DISPUTE_CLOSE_REASONS",
     "DISPUTE_OPEN_REASONS",
@@ -109,12 +113,14 @@ __all__ = [
     "Signature",
     "StablecoinInfo",
     "UNRECOGNIZED_DISPUTE_REASON",
+    "UnexpectedResponseError",
     "WALLET_LINK_STATEMENT",
     "WEBHOOK_SIGNATURE_HEADER",
     "WEBHOOK_SIGNATURE_PREVIOUS_HEADER",
     "WEBHOOK_TIMESTAMP_HEADER",
     "WEBHOOK_TOLERANCE_SECONDS",
     "WEBHOOK_TOPIC_HEADER",
+    "WaitTimeoutError",
     "address_from_private_key",
     "build_siwe_message",
     "chain_info",

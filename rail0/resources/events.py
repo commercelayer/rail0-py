@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import cast
 
 from ..core.http import HttpClient
+from ..core.paging import walk
 from ..core.path import query
 from .requests import PaginatedResponse
 from .types import Event, WebhookTopic
@@ -32,3 +33,21 @@ class EventsResource:
         """
         params = {"after": after, "since": since, "topic": topic, "per_page": per_page}
         return cast(PaginatedResponse[Event], self._http.get_paginated("/events" + query(params)))
+
+    def list_all(
+        self,
+        *,
+        after: str | None = None,
+        since: str | None = None,
+        topic: WebhookTopic | Sequence[WebhookTopic] | None = None,
+        per_page: int | None = None,
+    ) -> Iterator[Event]:
+        """Every event after ``after``, oldest first, until none is waiting.
+
+        It ends there: call it again later with the ``id`` of the last event handled.
+        """
+        return walk(
+            "/events",
+            lambda cursor: self.list(after=cursor, since=since, topic=topic, per_page=per_page),
+            after,
+        )

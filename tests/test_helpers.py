@@ -17,6 +17,7 @@ from rail0 import (
     to_base_units,
     verify_webhook_signature,
 )
+from rail0.crypto import checksum_address
 
 
 def test_to_base_units() -> None:
@@ -24,7 +25,9 @@ def test_to_base_units() -> None:
     assert to_base_units(" 0.000001 ", 6) == "1"
     assert to_base_units("0", 6) == to_base_units("0.0", 6) == "0"
     assert to_base_units("12", 0) == "12"
-    for bad in ("", "-1", "1.", ".5", "1e3", "1,5", "٣", "1.0000000"):
+    assert to_base_units("10.50000000", 6) == "10500000"
+    assert to_base_units("1.000", 0) == "1"
+    for bad in ("", "-1", "1.", ".5", "1e3", "1,5", "٣", "10.5000001"):
         with pytest.raises(ValueError):
             to_base_units(bad, 6)
     with pytest.raises(ValueError):
@@ -83,10 +86,48 @@ def test_stablecoins() -> None:
     assert chain_info("nope") is None
     ids = {name: chain.chain_id for name, chain in stablecoins.items()}
     assert ids["arc-testnet"] == 5042002
+    assert ids["arc"] == 5042
     assert "USDC" in eip3009_tokens("arc-testnet")
+    assert {s: (t.address, t.decimals) for s, t in eip3009_tokens("arc").items()} == {
+        "USDC": ("0x3600000000000000000000000000000000000000", 6),
+        "EURC": ("0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1", 6),
+    }
     assert len(set(ids.values())) == len(ids)
 
 
+def test_stablecoin_addresses_are_checksummed() -> None:
+    celo = stablecoins["celo"].tokens["USDC"].address
+    assert celo.lower() == "0xceba9300f2b948710d2653dd7b07f33a8b32118c"
+    for name, chain in stablecoins.items():
+        for symbol, token in chain.tokens.items():
+            assert token.address == checksum_address(token.address), (name, symbol)
+
+
 def test_hints() -> None:
+    for code in (
+        "account_required",
+        "default_payment_method",
+        "fee_changed",
+        "foreign_transaction_hash",
+        "invalid_payment_windows",
+        "invalid_token",
+        "missing_authorization",
+        "payout_fee_above_prepared",
+        "token_expired",
+        "token_revoked",
+        # The onboarding codes of auth.signup and auth.claim.
+        "account_email_taken",
+        "account_name_taken",
+        "account_wallet_taken",
+        "email_domain_not_allowed",
+        "email_provider_not_configured",
+        "onboarding_link_expired",
+        "onboarding_link_invalid",
+        "onboarding_link_superseded",
+        "onboarding_unavailable",
+        "terms_required",
+    ):
+        assert describe_error(code), code
+    assert "`payout_id`" in (describe_error("payout_in_progress") or "")
     assert describe_error("not_payee")
     assert describe_error("nope") is None and describe_error(None) is None

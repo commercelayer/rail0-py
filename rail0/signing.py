@@ -192,6 +192,7 @@ def sign_transaction(
     payment: Mapping[str, Any],
     operation: str,
     amount: str | None = None,
+    max_fee_wei: int | None = None,
 ) -> str:
     """Check the transaction a prepare returned and sign it. Returns the raw 0x hex to submit.
 
@@ -203,13 +204,15 @@ def sign_transaction(
         )
         merchant.payments.capture(id, {"signed_transaction": raw})
 
-    ``amount`` is required for a capture and a refund. See ``verify_unsigned_transaction``.
+    ``amount`` is required for a capture and a refund. ``max_fee_wei`` caps the network fee.
+    See ``verify_unsigned_transaction``.
     """
     tx = verify_unsigned_transaction(
         unsigned_transaction,
         payment=payment,
         operation=operation,
         amount=amount,
+        max_fee_wei=max_fee_wei,
         signer=address_from_private_key(private_key),
     )
     return _sign_eip1559(tx, private_key)
@@ -224,6 +227,7 @@ def sign_payout_transaction(
     amount: str | None = None,
     decimals: int | None = None,
     max_amount: str | None = None,
+    max_fee_wei: int | None = None,
 ) -> str:
     """Check a prepared payout's transfer and sign it. Returns the raw 0x hex to submit.
 
@@ -237,6 +241,7 @@ def sign_payout_transaction(
         amount=amount,
         decimals=decimals,
         max_amount=max_amount,
+        max_fee_wei=max_fee_wei,
         signer=address_from_private_key(private_key),
     )
     return _sign_eip1559(tx, private_key)

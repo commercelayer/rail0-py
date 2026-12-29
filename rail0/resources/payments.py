@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any, Literal, cast
+from collections.abc import Iterator, Sequence
+from typing import Any, Literal, TypedDict, Unpack, cast
 
+from ..core.error import UnexpectedResponseError
 from ..core.http import HttpClient
+from ..core.paging import refuse_page, walk
 from ..core.path import path, query
+from ..core.polling import wait_until
 from .requests import (
     CreatePaymentRequest,
     PaginatedResponse,
@@ -32,12 +35,38 @@ def _idempotency(key: str | None) -> dict[str, str] | None:
     return {"Idempotency-Key": key} if key else None
 
 
+class PaymentFilters(TypedDict, total=False):
+    """The filters of ``payments.list_all``. They are the ones of ``payments.list``."""
+
+    status: PaymentStatus | Sequence[PaymentStatus]
+    mode: PaymentMode
+    payer: str
+    payee: str
+    token: str
+    chain_id: int
+    disputed: bool
+    min_amount: str
+    max_amount: str
+    created_from: str
+    created_to: str
+    rail0_id: str
+    reference: str
+    reference_origin: str
+    operation: StoredTransactionOperation
+    scope: Literal["mine", "all"]
+    account_id: str
+    has_error: bool
+    expiring_within: int
+    per_page: int
+    """The size of each page read, at most 100."""
+
+
 class PaymentsResource:
     """The payment lifecycle.
 
     Every on-chain operation takes two calls: a prepare returns the ``unsigned_transaction``,
-    you sign it (``sign_transaction``) and submit it. The submit answers at once (202): poll
-    ``get`` until ``in_flight`` is false. The payee runs them, except a release (payer or
+    you sign it (``sign_transaction``) and submit it. The submit answers at once (202): see
+    ``wait_until_settled``. The payee runs them, except a release (payer or
     payee) and a dispute (payer).
 
     ``idempotency_key`` on a prepare makes a repeat safe: without it, a prepare repeated after
@@ -56,7 +85,8 @@ class PaymentsResource:
         The same ``idempotency_key`` returns the payment the first call created.
         """
         return cast(
-            PaymentDetail, self._http.post("/payments", params, _idempotency(idempotency_key))
+            PaymentDetail,
+            self._http.post("/payments", params, _idempotency(idempotency_key), key="id"),
         )
 
     def list(
@@ -91,7 +121,8 @@ class PaymentsResource:
         Several ``status`` match any of them. Amounts are in base units, times ISO-8601.
 
         Page by number (``page``) or, on a large collection, by cursor: start with
-        ``after=""``, then pass ``meta["next_cursor"]``. Not both (422 ``invalid_cursor``).
+        ``after=""``, then pass ``meta["next_cursor"]``. Without ``after`` there is no cursor.
+        Not both (422 ``invalid_cursor``).
 
         ``scope="all"``, and with it ``account_id``, ``has_error`` and ``expiring_within``
         (seconds), is for operators.
@@ -125,17 +156,49 @@ class PaymentsResource:
             PaginatedResponse[Payment], self._http.get_paginated("/payments" + query(params))
         )
 
+    def list_all(self, **filters: Unpack[PaymentFilters]) -> Iterator[Payment]:
+        """Every payment that matches, newest first, read by cursor a page at a time.
+
+        for payment in client.payments.list_all(status="authorized", per_page=100): ...
+        """
+        refuse_page(filters)
+        params: dict[str, Any] = dict(filters)
+        return walk("/payments", lambda after: self.list(**{**params, "after": after}), "")
+
+    def wait_until_settled(
+        self, id: str, *, timeout: float = 300.0, interval: float = 3.0
+    ) -> PaymentDetail:
+        """Read the payment until none of its transactions is on its way, and return it.
+
+        Settled does not mean successful: read ``status`` and ``last_error_code``. The first
+        read is made at once, the others every ``interval`` seconds. Network errors, 429 and
+        5xx are tolerated until ``timeout`` seconds have passed. Then it raises
+        WaitTimeoutError, which carries the ``last`` payment read.
+        """
+        route = path("/payments/{}", id)
+
+        def settled(payment: PaymentDetail) -> bool:
+            in_flight = payment.get("in_flight")
+            if not isinstance(in_flight, bool):  # absent is not "settled"
+                raise UnexpectedResponseError(200, "GET", route, "the body has no in_flight")
+            return not in_flight
+
+        def read(within: float) -> PaymentDetail:
+            return cast(PaymentDetail, self._http.get(route, key="id", only_within=within))
+
+        return wait_until("payment", id, read, settled, timeout=timeout, interval=interval)
+
     def get(self, id: str) -> PaymentDetail:
         """The payment with its transactions."""
-        return cast(PaymentDetail, self._http.get(path("/payments/{}", id)))
+        return cast(PaymentDetail, self._http.get(path("/payments/{}", id), key="id"))
 
     def update(self, id: str, params: UpdatePaymentRequest) -> PaymentDetail:
         """Change the description, the note or the reference. In any status: nothing on chain."""
-        return cast(PaymentDetail, self._http.patch(path("/payments/{}", id), params))
+        return cast(PaymentDetail, self._http.patch(path("/payments/{}", id), params, key="id"))
 
     def sign(self, id: str, params: PayerSignatureRequest) -> PaymentDetail:
         """Store the payer's signature: see ``sign_payment``."""
-        return cast(PaymentDetail, self._http.put(path("/payments/{}/sign", id), params))
+        return cast(PaymentDetail, self._http.put(path("/payments/{}/sign", id), params, key="id"))
 
     def transactions(
         self,
@@ -162,7 +225,8 @@ class PaymentsResource:
 
     def get_transaction(self, id: str, transaction_id: str) -> Transaction:
         return cast(
-            Transaction, self._http.get(path("/payments/{}/transactions/{}", id, transaction_id))
+            Transaction,
+            self._http.get(path("/payments/{}/transactions/{}", id, transaction_id), key="id"),
         )
 
     def redrive(self, id: str, transaction_id: str) -> Transaction:
@@ -171,7 +235,7 @@ class PaymentsResource:
         Only when it is ``redrivable``. The same bytes are sent, so it cannot run twice.
         """
         route = path("/payments/{}/transactions/{}/redrive", id, transaction_id)
-        return cast(Transaction, self._http.post(route, {}))
+        return cast(Transaction, self._http.post(route, {}, key="id"))
 
     def disputes(
         self,
@@ -216,12 +280,19 @@ class PaymentsResource:
 
     def _prepare(self, id: str, route: str, params: Any, key: str | None) -> Transaction:
         url = path("/payments/{}/", id) + f"{route}/prepare"
-        return cast(Transaction, self._http.post(url, params, _idempotency(key)))
+        # Phase 1 of a refund creates no transaction: its answer is the signing payload alone.
+        phase1 = route == "refund" and not (params or {}).get("signature")
+        return cast(
+            Transaction,
+            self._http.post(url, params, _idempotency(key), key=None if phase1 else "id"),
+        )
 
     def _submit(
         self, id: str, route: str, params: SubmitTransactionRequest | SubmitByHashRequest
     ) -> Transaction:
-        return cast(Transaction, self._http.post(path("/payments/{}/", id) + route, params))
+        return cast(
+            Transaction, self._http.post(path("/payments/{}/", id) + route, params, key="id")
+        )
 
     # ── Payee ────────────────────────────────────────────────────────
 

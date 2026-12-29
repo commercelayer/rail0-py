@@ -10,6 +10,7 @@ from rail0 import (
     RAIL0_SELECTORS,
     RefusedToSignError,
     address_from_private_key,
+    personal_sign,
     sign_payment,
     sign_payout_transaction,
     sign_receive_with_authorization,
@@ -40,10 +41,27 @@ def test_address(vectors: Any) -> None:
     assert address_from_private_key(bytes.fromhex(key[2:])) == vectors["address"]
 
 
-@pytest.mark.parametrize("bad", ["0x1", "zz" * 32, "0x" + "0" * 64, ""])
-def test_bad_key(bad: str) -> None:
-    with pytest.raises(ValueError):
-        address_from_private_key(bad)
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "0x1",
+        "zz" * 32,
+        "0x" + "0" * 64,
+        "",
+        "ab" * 31,
+        "ab" * 33,
+        " " + "ab" * 32,
+        "ab" * 32 + "\n",
+        "0x0x" + "ab" * 32,
+        "0X" + "ab" * 32,
+        b"\xab" * 31,
+    ],
+)
+def test_bad_key(bad: str | bytes) -> None:
+    for use in (address_from_private_key, lambda key: personal_sign(key, "m")):
+        with pytest.raises(ValueError) as info:
+            use(bad)
+        assert "abab" not in str(info.value)
 
 
 @pytest.mark.parametrize("kind", ["receive", "transfer"])
@@ -167,8 +185,8 @@ def test_refused_operation_and_amount(vectors: Any) -> None:
         RefusedToSignError, match="capture 500000 base units but you asked for 400000"
     ):
         check(vectors, "capture", operation="capture", amount="0.4")
-    with pytest.raises(RefusedToSignError, match="8 decimal places"):
-        check(vectors, "capture", operation="capture", amount="0.50000000")
+    with pytest.raises(RefusedToSignError, match="7 decimal places"):
+        check(vectors, "capture", operation="capture", amount="0.5000001")
     with pytest.raises(RefusedToSignError, match="no known RAIL0 function"):
         check(vectors, "void", operation="approve")
 
@@ -270,3 +288,50 @@ def test_refused_payout(vectors: Any, tx: Any, expected: Any, message: str) -> N
 def test_a_signed_payout_has_nothing_to_sign(vectors: Any) -> None:
     with pytest.raises(RefusedToSignError, match="no unsigned transaction"):
         verify_payout_transaction(None, payout=vectors["payout"]["payout"])
+
+
+# ── The cap on the network fee ───────────────────────────────────────
+
+
+def fee_of(unsigned: str) -> int:
+    tx = json.loads(unsigned)
+    return int(tx["gas_limit"]) * int(tx["max_fee_per_gas"])
+
+
+def test_the_network_fee_is_capped(vectors: Any) -> None:
+    key, payment = vectors["private_key"], vectors["payment"]
+    void = vectors["transactions"]["void"]
+    fee = fee_of(void["unsigned"])
+
+    def sign(unsigned: str, limit: Any) -> str:
+        return sign_transaction(unsigned, key, payment=payment, operation="void", max_fee_wei=limit)
+
+    assert sign(void["unsigned"], fee) == void["raw"]
+    message = f"^refusing to sign: the network fee could reach {fee} wei, above your limit of "
+    with pytest.raises(RefusedToSignError, match=message + f"{fee - 1}$"):
+        sign(void["unsigned"], fee - 1)
+    with pytest.raises(RefusedToSignError, match="above your limit of 0"):
+        sign(void["unsigned"], 0)
+    for field in ("gas_limit", "max_fee_per_gas"):
+        for value in (None, "", "x", -1, 1.5, True):
+            unsigned = tx_with(vectors, "void", **{field: value})
+            with pytest.raises(RefusedToSignError, match="cannot check the network fee"):
+                sign(unsigned, 10**30)
+    with pytest.raises(RefusedToSignError, match="max_fee_wei -1 is not"):
+        sign(void["unsigned"], -1)
+    # Beyond 64 bits, exactly.
+    huge = tx_with(vectors, "void", gas_limit=2**64, max_fee_per_gas=str(2**200))
+    with pytest.raises(RefusedToSignError, match=f"reach {2**264} wei"):
+        sign(huge, 2**264 - 1)
+
+
+def test_the_network_fee_of_a_payout_is_capped(vectors: Any) -> None:
+    payout = vectors["payout"]["payout"]
+    unsigned = payout["unsigned_transaction"]
+    fee = fee_of(unsigned)
+    args = {"payout": payout, "max_fee_wei": fee}
+    assert sign_payout_transaction(unsigned, vectors["private_key"], **args)
+    with pytest.raises(RefusedToSignError, match="above your limit of"):
+        sign_payout_transaction(
+            unsigned, vectors["private_key"], payout=payout, max_fee_wei=fee - 1
+        )

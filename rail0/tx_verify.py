@@ -169,6 +169,7 @@ def verify_unsigned_transaction(
     payment: Mapping[str, Any],
     operation: str,
     amount: str | None = None,
+    max_fee_wei: int | None = None,
     signer: str | None = None,
 ) -> dict[str, Any]:
     """Check a prepared RAIL0 transaction. Returns it parsed, or raises RefusedToSignError.
@@ -182,6 +183,9 @@ def verify_unsigned_transaction(
         payment: the payment's record, from ``create`` or ``get``.
         operation: the prepare that was called, e.g. ``"capture"``.
         amount: the human decimal passed to the prepare. Required for capture and refund.
+        max_fee_wei: the most the network fee may reach (gas limit × maximum fee per gas), in
+            the base unit of the chain's native token. On Arc that is USDC with 18 decimals:
+            0.05 USDC is 50000000000000000. Not checked when omitted.
         signer: the signing key's address.
     """
     if unsigned_transaction is None:
@@ -215,7 +219,26 @@ def verify_unsigned_transaction(
     # The operation before the payment id, so that a swapped operation is named as such.
     _check_call(data, canonical_operation(operation), amount, payment.get("decimals"))
     _check_payment_id(data, payment.get("rail0_id"))
+    _check_fee(tx, max_fee_wei)
     return tx
+
+
+def _check_fee(tx: Mapping[str, Any], max_fee_wei: int | None) -> None:
+    """The worst case is within the caller's limit: a fee that cannot be computed is not."""
+    if max_fee_wei is None:
+        return
+    try:
+        limit = quantity(max_fee_wei)
+    except ValueError:
+        _refuse(f"max_fee_wei {max_fee_wei!r} is not a whole number of wei")
+    if tx.get("gas_limit") is None or tx.get("max_fee_per_gas") is None:
+        _refuse("cannot check the network fee without gas_limit and max_fee_per_gas")
+    try:
+        fee = quantity(tx["gas_limit"]) * quantity(tx["max_fee_per_gas"])
+    except ValueError as err:
+        _refuse(f"cannot check the network fee: {err}")
+    if fee > limit:
+        _refuse(f"the network fee could reach {fee} wei, above your limit of {limit}")
 
 
 def _check_call(data: str, operation: str, amount: str | None, decimals: int | None) -> None:
@@ -394,6 +417,7 @@ def verify_payout_transaction(
     amount: str | None = None,
     decimals: int | None = None,
     max_amount: str | None = None,
+    max_fee_wei: int | None = None,
     signer: str | None = None,
 ) -> dict[str, Any]:
     """Check a prepared payout. Returns it parsed, or raises RefusedToSignError.
@@ -411,6 +435,7 @@ def verify_payout_transaction(
         decimals: the token's, from your own records. Required with a decimal ``amount``: a
             scale the gateway reports would let it inflate the amount.
         max_amount: the most that may move, in base units.
+        max_fee_wei: the most the network fee may reach, as in ``verify_unsigned_transaction``.
         signer: the signing key's address.
     """
     if unsigned_transaction is None:
@@ -461,6 +486,7 @@ def verify_payout_transaction(
 
     data = strip_hex(tx["data"]) if isinstance(tx.get("data"), str) else ""
     _check_transfer(data, str(recipient), moved)
+    _check_fee(tx, max_fee_wei)
     return tx
 
 

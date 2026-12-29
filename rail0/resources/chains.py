@@ -17,7 +17,7 @@ class ChainsResource:
     def list(self, *, network_type: str | None = None, symbol: str | None = None) -> Blockchains:
         """The active blockchains. ``network_type``: ``"testnet"`` or ``"mainnet"``."""
         params = {"network_type": network_type, "symbol": symbol}
-        return cast(Blockchains, self._http.get("/blockchains" + query(params)))
+        return cast(Blockchains, self._http.get("/blockchains" + query(params), expect=list))
 
 
 def resolve_chain(blockchains: Sequence[Blockchain], ref: str | int) -> Blockchain:

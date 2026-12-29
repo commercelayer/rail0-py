@@ -26,4 +26,6 @@ class PaymentMethodsResource:
         if (account_id is None) == (address is None):
             raise ValueError("pass exactly one of account_id and address")
         params = {"account_id": account_id, "address": address}
-        return cast(PaymentMethodWallets, self._http.get("/payment_methods" + query(params)))
+        return cast(
+            PaymentMethodWallets, self._http.get("/payment_methods" + query(params), expect=list)
+        )

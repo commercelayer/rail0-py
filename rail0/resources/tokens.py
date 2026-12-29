@@ -25,4 +25,4 @@ class TokensResource:
         Pass ``active=True`` to offer only what a new payment can use.
         """
         params = {"chain_id": chain_id, "symbol": symbol, "active": active}
-        return cast(Tokens, self._http.get("/tokens" + query(params)))
+        return cast(Tokens, self._http.get("/tokens" + query(params), expect=list))

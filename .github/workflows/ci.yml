@@ -24,11 +24,11 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"] # what pyproject.toml declares
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }} # empty outside workflow_call: the event's own commit
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -55,7 +55,7 @@ jobs:
   release-prepare:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - run: bin/release-prepare-test

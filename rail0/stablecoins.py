@@ -212,7 +212,7 @@ stablecoins: dict[str, ChainStablecoins] = {
         chain_id=42220,
         tokens={
             "USDC": StablecoinInfo(
-                address="0xcebA9300f2b948710d2De3250b7Ad3e4aFb0e50a",
+                address="0xCeBa9300f2b948710d2De3250B7ad3E4AFB0e50a",
                 decimals=6,
                 eip3009=True,
                 eip2612=False,
@@ -228,6 +228,23 @@ stablecoins: dict[str, ChainStablecoins] = {
                 decimals=18,
                 eip3009=True,
                 eip2612=False,
+            ),
+        },
+    ),
+    "arc": ChainStablecoins(
+        chain_id=5042,
+        tokens={
+            "USDC": StablecoinInfo(
+                address="0x3600000000000000000000000000000000000000",
+                decimals=6,
+                eip3009=True,
+                eip2612=True,
+            ),
+            "EURC": StablecoinInfo(
+                address="0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1",
+                decimals=6,
+                eip3009=True,
+                eip2612=True,
             ),
         },
     ),

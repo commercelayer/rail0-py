@@ -9,7 +9,7 @@ import coincurve
 from Crypto.Hash import keccak
 
 PrivateKey = str | bytes
-"""32 bytes, raw or as hex with or without ``0x``."""
+"""32 bytes, raw or as exactly 64 hex digits with or without ``0x``."""
 
 
 @dataclass(frozen=True)
@@ -55,9 +55,14 @@ def is_address(value: object) -> bool:
 
 
 def _key(private_key: PrivateKey) -> coincurve.PrivateKey:
-    raw = hex_to_bytes(private_key) if isinstance(private_key, str) else bytes(private_key)
+    """The one decoder of every function that takes a key. Its errors never quote the key."""
+    if isinstance(private_key, str):
+        match = re.fullmatch(r"(?:0x)?([0-9a-fA-F]{64})", private_key)
+        raw = bytes.fromhex(match[1]) if match else b""
+    else:
+        raw = bytes(private_key) if isinstance(private_key, (bytes, bytearray)) else b""
     if len(raw) != 32:
-        raise ValueError("a private key is 32 bytes")
+        raise ValueError("a private key is 32 bytes: 64 hex digits, with or without 0x")
     return coincurve.PrivateKey(raw)
 
 
@@ -70,7 +75,12 @@ def sign_digest(private_key: PrivateKey, digest: bytes) -> Signature:
 def address_from_private_key(private_key: PrivateKey) -> str:
     """The EIP-55 checksummed address a private key signs as."""
     public = _key(private_key).public_key.format(compressed=False)  # 0x04 ‖ X ‖ Y
-    lower = keccak256(public[1:])[12:].hex()
+    return checksum_address(keccak256(public[1:])[12:].hex())
+
+
+def checksum_address(address: str) -> str:
+    """The EIP-55 spelling of an address."""
+    lower = strip_hex(address)
     checksum = keccak256(lower.encode()).hex()
     return "0x" + "".join(
         c.upper() if int(h, 16) >= 8 else c for c, h in zip(lower, checksum, strict=False)

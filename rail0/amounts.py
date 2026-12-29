@@ -10,7 +10,7 @@ def to_base_units(human: str, decimals: int) -> str:
 
     Raises ValueError on a malformed amount, on negative decimals, and on more fractional
     digits than the token has: truncating them would send a different amount than the caller
-    wrote.
+    wrote. Trailing zeros do not count, as in the gateway.
     """
     if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < 0:
         raise ValueError(f"invalid decimals: {decimals}")
@@ -18,6 +18,7 @@ def to_base_units(human: str, decimals: int) -> str:
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", text):
         raise ValueError(f"invalid amount: {human}")
     whole, _, frac = text.partition(".")
+    frac = frac.rstrip("0")  # they carry no value, so they do not count as precision
     if len(frac) > decimals:
         raise ValueError(
             f"amount {human} has {len(frac)} decimal places, but this token has {decimals}"

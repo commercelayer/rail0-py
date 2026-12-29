@@ -121,7 +121,8 @@ class PaymentsResource:
         Several ``status`` match any of them. Amounts are in base units, times ISO-8601.
 
         Page by number (``page``) or, on a large collection, by cursor: start with
-        ``after=""``, then pass ``meta["next_cursor"]``. Not both (422 ``invalid_cursor``).
+        ``after=""``, then pass ``meta["next_cursor"]``. Without ``after`` there is no cursor.
+        Not both (422 ``invalid_cursor``).
 
         ``scope="all"``, and with it ``account_id``, ``has_error`` and ``expiring_within``
         (seconds), is for operators.

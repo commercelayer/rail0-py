@@ -15,8 +15,8 @@ class AccountsResource:
         self._http = http
 
     def get(self, account_id: str) -> Account:
-        return cast(Account, self._http.get(path("/accounts/{}", account_id)))
+        return cast(Account, self._http.get(path("/accounts/{}", account_id), key="id"))
 
     def update(self, account_id: str, params: UpdateAccountRequest) -> Account:
         """Change at least one field. A name or an email already in use is a 409."""
-        return cast(Account, self._http.patch(path("/accounts/{}", account_id), params))
+        return cast(Account, self._http.patch(path("/accounts/{}", account_id), params, key="id"))

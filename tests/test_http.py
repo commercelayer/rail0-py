@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
@@ -10,7 +11,14 @@ import httpx
 import pytest
 import respx
 
-from rail0 import LogEntry, Rail0ApiError, Rail0Client, throttle_delay
+from rail0 import (
+    LogEntry,
+    Rail0ApiError,
+    Rail0Client,
+    UnexpectedResponseError,
+    debug_logger,
+    throttle_delay,
+)
 from rail0.core.path import path, query
 
 from .conftest import BASE
@@ -63,11 +71,44 @@ def test_an_answer_that_is_not_the_gateways(client: Rail0Client) -> None:
     respx.get(f"{BASE}/health").respond(502, html="<h1>Bad gateway</h1>")
     with pytest.raises(Rail0ApiError) as info:
         client.health.get()
-    assert (info.value.code, str(info.value), info.value.hint) == (
+    assert (info.value.code, str(info.value), info.value.hint, info.value.body) == (
         "unknown_error",
         "HTTP 502",
         None,
+        None,
     )
+
+
+@pytest.mark.parametrize("body", [None, [], "x", 3, {}, {"code": 7}, {"error": "Not allowed"}])
+@respx.mock
+def test_an_error_without_a_code_is_still_an_api_error(client: Rail0Client, body: Any) -> None:
+    respx.get(f"{BASE}/health").respond(403, content=json.dumps(body))
+    with pytest.raises(Rail0ApiError) as info:
+        client.health.get()
+    err = info.value
+    assert (err.status, err.code, str(err), err.body) == (403, "unknown_error", "HTTP 403", body)
+
+
+@respx.mock
+def test_an_error_keeps_its_whole_body(client: Rail0Client) -> None:
+    body = {"code": "payout_in_progress", "title": "t", "detail": "d", "payout_id": "po1"}
+    respx.post(f"{BASE}/payouts/prepare").respond(409, json=body)
+    with pytest.raises(Rail0ApiError) as info:
+        client.payouts.prepare({"destination_id": "d"})
+    assert info.value.body == body
+    assert info.value.hint and "payout_id" in info.value.hint
+
+
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [("7", 7), ("0", 0), ("nan", None), ("inf", None), ("-1", None), ("1e9", None), ("x", None)],
+)
+@respx.mock
+def test_retry_after(client: Rail0Client, header: str, seconds: float | None) -> None:
+    respx.get(f"{BASE}/health").respond(429, json=LIMITED, headers={"Retry-After": header})
+    with pytest.raises(Rail0ApiError) as info:
+        client.health.get()
+    assert info.value.retry_after == seconds
 
 
 # ── Retries ──────────────────────────────────────────────────────────
@@ -201,6 +242,58 @@ def test_log(sleeps: list[float]) -> None:
         (2, 200, False, {"ok": True}),
     ]
     assert isinstance(seen[0].error, httpx.ConnectError)
+
+
+@respx.mock
+def test_a_failing_logger_changes_nothing(sleeps: list[float]) -> None:
+    def broken(entry: LogEntry) -> None:
+        raise RuntimeError("disk full")
+
+    client = Rail0Client(BASE, logger=broken, max_retries=1)
+    submit = respx.post(f"{BASE}/payments/p/capture").respond(202, json={"id": "t"})
+    assert client.payments.capture("p", {"signed_transaction": "0x"}) == {"id": "t"}
+    assert submit.call_count == 1
+    respx.get(f"{BASE}/health").mock(
+        side_effect=[httpx.ConnectError("down"), httpx.Response(429, json=LIMITED)]
+    )
+    with pytest.raises(Rail0ApiError):
+        client.health.get()
+
+
+@respx.mock
+def test_an_unexpected_answer_is_logged_and_not_retried(sleeps: list[float]) -> None:
+    route = respx.get(f"{BASE}/payments").respond(html="<h1>")
+    seen: list[LogEntry] = []
+    client = Rail0Client(BASE, max_retries=3, retry_on_429=True, logger=seen.append)
+    with pytest.raises(UnexpectedResponseError):
+        client.payments.list(status="authorized")
+    assert route.call_count == 1
+    assert [(e.status, e.will_retry, type(e.error)) for e in seen] == [
+        (200, False, UnexpectedResponseError)
+    ]
+
+
+def test_the_debug_logger_masks_secrets(capsys: pytest.CaptureFixture[str]) -> None:
+    names = (
+        "token", "shared_secret", "signature", "signed_transaction", "message", "private_key",
+    )  # fmt: skip
+    request = {"deep": [{name: f"S3CRET-{name}"} for name in names], "amount": "10.50"}
+    response = {name: {"nested": "S3CRET"} for name in names}
+    entry = LogEntry("POST", "u", 1, request_body=request, response_body=response)
+    before = json.dumps([request, response])
+    debug_logger(entry)
+    out = capsys.readouterr().out
+    assert "S3CRET" not in out
+    assert out.count("[redacted]") == 12
+    assert "10.50" in out
+    assert json.dumps([request, response]) == before
+    assert "S3CRET" not in repr(entry)
+
+
+def test_repr_shows_no_token(client: Rail0Client) -> None:
+    client.set_auth_token("S3CRET")
+    for holder in (client, client._http, client.auth, client.payments):
+        assert "S3CRET" not in repr(holder)
 
 
 # ── A body that never arrives ────────────────────────────────────────

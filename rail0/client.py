@@ -48,7 +48,8 @@ class Rail0Client:
             base_url: the gateway's URL, e.g. ``"https://api.rail0.xyz"``.
             headers: sent with every request.
             timeout: seconds before an attempt fails, the reading of the body included.
-            logger: called once per attempt. ``debug_logger`` prints them.
+            logger: called once per attempt, with the real bodies, secrets included.
+                ``debug_logger`` prints them masked. An exception it raises is ignored.
             max_retries: extra attempts after a network error or a timeout. READS ONLY: a write
                 may have been carried out even when no answer came back.
             retry_delay: seconds before the first retry. It doubles each time.

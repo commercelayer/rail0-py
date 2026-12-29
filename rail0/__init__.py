@@ -16,6 +16,8 @@ from .core.backoff import (
 from .core.error import (
     PayoutSubmitError,
     Rail0ApiError,
+    UnexpectedResponseError,
+    WaitTimeoutError,
     describe_error,
 )
 from .core.http import (
@@ -109,12 +111,14 @@ __all__ = [
     "Signature",
     "StablecoinInfo",
     "UNRECOGNIZED_DISPUTE_REASON",
+    "UnexpectedResponseError",
     "WALLET_LINK_STATEMENT",
     "WEBHOOK_SIGNATURE_HEADER",
     "WEBHOOK_SIGNATURE_PREVIOUS_HEADER",
     "WEBHOOK_TIMESTAMP_HEADER",
     "WEBHOOK_TOLERANCE_SECONDS",
     "WEBHOOK_TOPIC_HEADER",
+    "WaitTimeoutError",
     "address_from_private_key",
     "build_siwe_message",
     "chain_info",

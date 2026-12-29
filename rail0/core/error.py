@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 
@@ -25,20 +24,76 @@ class Rail0ApiError(Exception):
     retry_after: float | None
     """Seconds to wait before retrying. Only on a 429 that names a window."""
 
-    def __init__(
-        self, status: int, body: Mapping[str, Any], retry_after: float | None = None
-    ) -> None:
-        super().__init__(body.get("detail") or f"HTTP {status}")
+    body: Any
+    """The whole parsed answer, None when it was not JSON. Some codes add fields to it, such as
+    ``payout_id`` with ``payout_in_progress``. Nothing is removed from it."""
+
+    def __init__(self, status: int, body: Any, retry_after: float | None = None) -> None:
+        fields = body if isinstance(body, dict) and isinstance(body.get("code"), str) else {}
+        title, detail = fields.get("title"), fields.get("detail")
+        super().__init__(detail if detail and isinstance(detail, str) else f"HTTP {status}")
         self.status = status
-        self.code = body["code"]
-        self.title = body.get("title")
-        self.detail = body.get("detail")
+        self.code = fields.get("code", "unknown_error")
+        self.title = title if isinstance(title, str) else None
+        self.detail = detail if isinstance(detail, str) else None
         self.retry_after = retry_after
+        self.body = body
 
     @property
     def hint(self) -> str | None:
         """This SDK's next step for the code, or None. It adds to ``detail``."""
         return describe_error(self.code)
+
+
+class UnexpectedResponseError(Exception):
+    """The gateway, or a proxy in front of it, answered a success the call cannot use.
+
+    Not JSON, a list where an object belongs (or the reverse), or an object without its ``id``,
+    ``token`` or ``nonce``. After a WRITE the operation may have been carried out all the same:
+    read the resource back before repeating it. Never retried. The message leaves the body out,
+    because it may hold a secret.
+    """
+
+    status: int
+    """HTTP status, a 2xx."""
+
+    method: str
+
+    path: str
+    """The route, without its query string."""
+
+    def __init__(self, status: int, method: str, path: str, problem: str) -> None:
+        message = f"unexpected response to {method} {path} (HTTP {status}): {problem}"
+        if method != "GET":
+            message += (
+                ". The operation may have been carried out: read the resource back before "
+                "repeating it"
+            )
+        super().__init__(message)
+        self.status = status
+        self.method = method
+        self.path = path
+
+
+class WaitTimeoutError(TimeoutError):
+    """``wait_until_settled`` reached its deadline. The operation may still complete.
+
+    ``__cause__`` is the last failed read, when the last one failed.
+    """
+
+    id: str
+    """The id that was waited for."""
+
+    last: Any
+    """The last record read, None when every read failed."""
+
+    def __init__(self, kind: str, id: str, timeout: float, last: Any) -> None:
+        super().__init__(
+            f"{kind} {id} is not settled after {timeout:g} seconds: "
+            "the operation may still complete"
+        )
+        self.id = id
+        self.last = last
 
 
 class PayoutSubmitError(Exception):
@@ -409,4 +464,33 @@ _HINTS: dict[str, str] = {
         "replacement paid it, report that hash via payouts.submit_by_hash"
     ),
     "cancelled": "the payout was cancelled before it was signed — prepare a new one",
+    "default_payment_method": (
+        "the wallet's default payment method cannot be unset directly — make another token the "
+        "default first"
+    ),
+    "invalid_payment_windows": (
+        "a payment window is out of bounds, or the refund window does not exceed the "
+        "authorization window by at least a day"
+    ),
+    "foreign_transaction_hash": (
+        "the reported transaction exists on-chain but does not operate on this payment — check "
+        "that it is the hash of the transaction you just broadcast"
+    ),
+    "missing_authorization": "this endpoint needs a session — sign in first",
+    "invalid_token": "the bearer token could not be verified — sign in again",
+    "token_expired": "the session token has expired — sign in again",
+    "token_revoked": "this session was signed out — sign in again",
+    "account_required": (
+        "the signed-in wallet is not attached to an account, and this endpoint needs one"
+    ),
+    "payout_in_progress": (
+        "a transfer from this wallet in this token is still on its way — follow the payout named "
+        "by `payout_id` in the error body, and prepare the next one once it is confirmed or failed"
+    ),
+    "payout_fee_above_prepared": (
+        "the signed transfer allows a higher network fee than the prepared one, and on this chain "
+        "the fee is paid in the payout token — sign it with the prepared fee, or prepare the "
+        "payout again"
+    ),
+    "fee_changed": "the network fee moved while the payout was being prepared — prepare it again",
 }

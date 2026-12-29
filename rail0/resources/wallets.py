@@ -54,7 +54,8 @@ class WalletsResource:
 
     def get(self, account_id: str, id_or_address: str) -> Wallet:
         return cast(
-            Wallet, self._http.get(path("/accounts/{}/wallets/{}", account_id, id_or_address))
+            Wallet,
+            self._http.get(path("/accounts/{}/wallets/{}", account_id, id_or_address), key="id"),
         )
 
     def create(self, account_id: str, params: CreateWalletRequest) -> Wallet:
@@ -62,7 +63,9 @@ class WalletsResource:
 
         CURRENTLY UNAVAILABLE: the gateway answers 403 ``wallet_add_unavailable`` to everyone.
         """
-        return cast(Wallet, self._http.post(path("/accounts/{}/wallets", account_id), params))
+        return cast(
+            Wallet, self._http.post(path("/accounts/{}/wallets", account_id), params, key="id")
+        )
 
     def update(self, account_id: str, id: str, params: UpdateWalletRequest) -> Wallet:
         """Change the label or ``active``.
@@ -72,7 +75,8 @@ class WalletsResource:
         off (403 ``wallet_deactivated_by_operator``).
         """
         return cast(
-            Wallet, self._http.patch(path("/accounts/{}/wallets/{}", account_id, id), params)
+            Wallet,
+            self._http.patch(path("/accounts/{}/wallets/{}", account_id, id), params, key="id"),
         )
 
     def delete(self, account_id: str, id: str) -> None:

@@ -51,32 +51,34 @@ class WebhooksResource:
 
     def create(self, params: CreateWebhookRequest) -> WebhookWithSecret:
         """The ``shared_secret`` is shown only here and by ``rotate_secret``."""
-        return cast(WebhookWithSecret, self._http.post("/webhooks", params))
+        return cast(WebhookWithSecret, self._http.post("/webhooks", params, key="id"))
 
     def get(self, id: str) -> Webhook:
-        return cast(Webhook, self._http.get(path("/webhooks/{}", id)))
+        return cast(Webhook, self._http.get(path("/webhooks/{}", id), key="id"))
 
     def update(self, id: str, params: UpdateWebhookRequest) -> Webhook:
-        return cast(Webhook, self._http.patch(path("/webhooks/{}", id), params))
+        return cast(Webhook, self._http.patch(path("/webhooks/{}", id), params, key="id"))
 
     def delete(self, id: str) -> None:
         self._http.delete(path("/webhooks/{}", id))
 
     def enable(self, id: str) -> Webhook:
         """Undo ``disable``. An open circuit stays open: see ``reset_circuit``."""
-        return cast(Webhook, self._http.put(path("/webhooks/{}/enable", id)))
+        return cast(Webhook, self._http.put(path("/webhooks/{}/enable", id), key="id"))
 
     def disable(self, id: str) -> Webhook:
-        return cast(Webhook, self._http.put(path("/webhooks/{}/disable", id)))
+        return cast(Webhook, self._http.put(path("/webhooks/{}/disable", id), key="id"))
 
     def rotate_secret(self, id: str) -> WebhookWithSecret:
         """Issue a new secret. For a while deliveries are signed with the old one too, in
         ``X-Rail0-Signature-Previous``."""
-        return cast(WebhookWithSecret, self._http.put(path("/webhooks/{}/rotate_secret", id)))
+        return cast(
+            WebhookWithSecret, self._http.put(path("/webhooks/{}/rotate_secret", id), key="id")
+        )
 
     def reset_circuit(self, id: str) -> Webhook:
         """Close the circuit breaker and enable the webhook."""
-        return cast(Webhook, self._http.put(path("/webhooks/{}/reset_circuit", id)))
+        return cast(Webhook, self._http.put(path("/webhooks/{}/reset_circuit", id), key="id"))
 
     def test(self, id: str) -> WebhookTestResult:
         """Send a test event now. A refusal is not an exception: read ``delivered``."""

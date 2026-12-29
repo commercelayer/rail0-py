@@ -198,7 +198,9 @@ def verify_unsigned_transaction(
             "every RAIL0 operation is value-0"
         )
     chain_id = payment.get("chain_id")
-    if chain_id and not _chain_is(tx.get("chain_id"), chain_id):
+    if not chain_id:
+        _refuse("cannot check the transaction's chain without the payment's chain_id")
+    if not _chain_is(tx.get("chain_id"), chain_id):
         _refuse(
             f"transaction targets chain {tx.get('chain_id')} "
             f"but this payment is on chain {chain_id}"
@@ -293,10 +295,9 @@ def _scale(amount: str, decimals: int | None, unknown: str) -> int:
 
 
 def _check_payment_id(data: str, rail0_id: str | None) -> None:
-    """Skipped only when the record has no usable id to compare with."""
     want = strip_hex(rail0_id or "")
-    if len(want) != _WORD:
-        return
+    if not re.fullmatch("[0-9a-f]{64}", want):
+        _refuse("cannot check which payment the call acts on without the payment's rail0_id")
     got = data[_SELECTOR : _SELECTOR + _WORD]
     if len(got) < _WORD:
         _refuse(f"calldata is {len(data)} hex chars, too short to carry a paymentId")

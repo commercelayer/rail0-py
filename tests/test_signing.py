@@ -193,8 +193,14 @@ def test_refused_operation_and_amount(vectors: Any) -> None:
 
 def test_refused_when_the_payment_cannot_be_compared(vectors: Any) -> None:
     payment = vectors["payment"]
-    with pytest.raises(RefusedToSignError, match="without the payment's rail0_contract"):
-        check(vectors, "void", operation="void", payment={**payment, "rail0_contract": None})
+    for field, values in {
+        "rail0_contract": [None],
+        "chain_id": [None, 0],
+        "rail0_id": [None, "", "0x", "0xabc", "0x" + "zz" * 32],
+    }.items():
+        for value in values:
+            with pytest.raises(RefusedToSignError, match=f"without the payment's {field}"):
+                check(vectors, "void", operation="void", payment={**payment, field: value})
     with pytest.raises(RefusedToSignError, match="decimals are unknown"):
         check(
             vectors,

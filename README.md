@@ -142,7 +142,7 @@ The client keeps its connections open: use it in a `with`, or `close()` it.
 
 `retry_on_429` covers writes too, because the gateway refuses those requests before running them. It is off by default since the wait blocks the caller.
 
-`logger=debug_logger` prints every request with its bodies. Tokens, secrets, signatures and signed messages and transactions are masked, but use it only in development. A logger of your own gets the **real** bodies, secrets included. An exception it raises is ignored: it never changes the outcome of a request.
+`logger=debug_logger` prints every request with its bodies. Tokens, secrets, signatures and signed messages and transactions are masked. Use it only in development. A logger of your own gets the **real** bodies, secrets included. An exception it raises is ignored: it never changes the outcome of a request.
 
 ### Sessions
 
@@ -191,7 +191,7 @@ for payment in client.payments.list_all(status=["authorized", "partially_capture
     ...
 ```
 
-`events.list_all(after=last_id)` yields the events after the last one you handled, and ends when none is waiting. To page by hand, start with `after=""` and pass `meta["next_cursor"]` until it is absent.
+`events.list_all(after=last_id)` yields the events after the last one you handled, and ends when none is waiting. To page payments or payouts by hand, start with `after=""` and pass `meta["next_cursor"]` until it is absent: without `after` there is no cursor.
 
 `chains`, `tokens`, `payment_methods` and `analytics` return their answer as it is.
 

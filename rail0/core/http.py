@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -42,13 +43,22 @@ class LogEntry:
 
 Logger = Callable[[LogEntry], None]
 
+_ADDRESS = re.compile("0x[0-9a-fA-F]{40}")
 _SECRETS = {"token", "shared_secret", "signature", "signed_transaction", "message", "private_key"}
+
+
+def _is_token_address(key: str, value: Any) -> bool:
+    """A payment's ``token`` is a public address, not a secret."""
+    return key == "token" and isinstance(value, str) and _ADDRESS.fullmatch(value) is not None
 
 
 def _masked(value: Any) -> Any:
     """A copy of a body with the values of the secret keys masked, at any depth."""
     if isinstance(value, Mapping):
-        return {k: "[redacted]" if k in _SECRETS else _masked(v) for k, v in value.items()}
+        return {
+            k: "[redacted]" if k in _SECRETS and not _is_token_address(k, v) else _masked(v)
+            for k, v in value.items()
+        }
     if isinstance(value, (list, tuple)):
         return [_masked(item) for item in value]
     return value
@@ -57,9 +67,9 @@ def _masked(value: Any) -> Any:
 def debug_logger(entry: LogEntry) -> None:
     """Built-in logger that prints one line per attempt, bodies included. For development only.
 
-    Tokens, secrets, signatures and signed messages and transactions are masked, by field name:
-    a payment's ``token`` address is masked with them. Pass to Rail0Client as
-    ``logger=debug_logger``.
+    Tokens, secrets, signatures and signed messages and transactions are masked, by field
+    name. A ``token`` that is an address is not a secret, and is shown. Pass to Rail0Client
+    as ``logger=debug_logger``.
     """
     status = f" {entry.status}" if entry.status is not None else ""
     flag = " ERROR" if entry.error is not None else ""

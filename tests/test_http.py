@@ -286,6 +286,11 @@ def test_the_debug_logger_masks_secrets(capsys: pytest.CaptureFixture[str]) -> N
     assert "S3CRET" not in out
     assert out.count("[redacted]") == 12
     assert "10.50" in out
+    address = "0x" + "aB" * 20
+    debug_logger(LogEntry("POST", "u", 1, request_body=[{"token": address}, {"token": "0xab"}]))
+    out = capsys.readouterr().out
+    assert address in out
+    assert "0xab'" not in out
     assert json.dumps([request, response]) == before
     assert "S3CRET" not in repr(entry)
 

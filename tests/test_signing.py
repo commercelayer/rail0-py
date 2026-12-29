@@ -193,11 +193,12 @@ def test_refused_operation_and_amount(vectors: Any) -> None:
 
 def test_refused_when_the_payment_cannot_be_compared(vectors: Any) -> None:
     payment = vectors["payment"]
-    for field, values in {
+    unusable: dict[str, list[Any]] = {
         "rail0_contract": [None],
         "chain_id": [None, 0],
         "rail0_id": [None, "", "0x", "0xabc", "0x" + "zz" * 32],
-    }.items():
+    }
+    for field, values in unusable.items():
         for value in values:
             with pytest.raises(RefusedToSignError, match=f"without the payment's {field}"):
                 check(vectors, "void", operation="void", payment={**payment, field: value})

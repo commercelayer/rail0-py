@@ -750,6 +750,10 @@ class PayoutDestination(TypedDict, total=False):
     when the token left the catalog.
     """
     proof_payout_id: str | None
+    """The proof transfer the destination is verified with: the latest one prepared, unless the one
+    already named counts (confirmed, and at least `min_amount`) — a second proof prepared and
+    never sent does not replace one that landed.
+    """
     verified_at: str | None
     disabled_at: str | None
     deleted_at: str | None

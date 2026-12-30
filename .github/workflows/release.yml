@@ -23,7 +23,7 @@
 #
 # Trusted Publishing (OIDC): PyPI trusts THIS file (release.yml) in THIS repo, so keep the
 # name. No API token exists anywhere. One-time setup on pypi.org: a pending publisher for
-# project `rail0` (it creates the project at the first release), GitHub owner `DrPierlu`,
+# project `rail0` (it creates the project at the first release), GitHub owner `commercelayer`,
 # repository `rail0-py`, workflow `release.yml`, environment `release`.
 name: release
 

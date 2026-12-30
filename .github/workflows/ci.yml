@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -49,6 +49,17 @@ jobs:
       # refuse, must fail here and not in the publish job.
       - name: Build
         run: python -m build && twine check --strict dist/*
+
+  # The rules of main require one check named `check`, as in the other SDKs; the matrix above
+  # reports one per Python version.
+  check:
+    needs: test
+    if: ${{ always() }} # a skipped required check would count as passed
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.test.result }}
 
   # bin/release-prepare opens every release pull request; its test drives it against a
   # throwaway repository (no network, no GitHub), refusals and full runs included.

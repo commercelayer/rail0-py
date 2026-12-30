@@ -30,7 +30,7 @@
 set -euo pipefail
 
 PACKAGE_LABEL="rail0"
-REPO_SLUG="DrPierlu/rail0-py"
+REPO_SLUG="commercelayer/rail0-py"
 VERSION_SOURCE="pyproject.toml"
 VERSION_FILES="pyproject.toml"
 PUBLISH_SENTENCE="builds the package and publishes it to PyPI, then creates the tag and the GitHub release"

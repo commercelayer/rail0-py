@@ -9,7 +9,7 @@ Requires Python 3.11 or later. The client is synchronous.
 The package is not on PyPI yet:
 
 ```bash
-pip install git+https://github.com/DrPierlu/rail0-py
+pip install git+https://github.com/commercelayer/rail0-py
 ```
 
 ## Quick start
@@ -292,9 +292,9 @@ The first release is made the same way. Its version must be greater than 0.1.0, 
 One-time settings (repository admins):
 
 - environment `release`, deployment limited to `main`;
-- on pypi.org, a pending trusted publisher for the project `rail0`: owner `DrPierlu`, repository `rail0-py`, workflow `release.yml`, environment `release`. It creates the project at the first release, and does not reserve the name before it;
+- on pypi.org, a pending trusted publisher for the project `rail0`: owner `commercelayer`, repository `rail0-py`, workflow `release.yml`, environment `release`. It creates the project at the first release, and does not reserve the name before it;
 - a tag ruleset on `v*`: block updates and deletions, restrict creation to GitHub Actions and admins;
-- branch protection on `main`: a required review and the `ci` checks;
+- branch protection on `main`: a required review and the `check` job;
 - the secret `PIPELINE_SLACK_CHANNEL_WEBHOOK_URL`. Without it the release goes through and no message is posted.
 
 ## License

@@ -159,6 +159,8 @@ def tx_with(vectors: Any, op: str, **changes: Any) -> str:
         ({"to": OTHER}, "this payment's RAIL0 contract is"),
         ({"data": None}, "too short to carry a function selector"),
         ({"data": "0x095ea7b3" + "0" * 128}, "the call is selector 0x095ea7b3"),
+        ({"data": "0x69438554" + "0" * 10}, "too short to carry a paymentId"),
+        ({"chain_id": "many"}, "targets chain"),
     ],
 )
 def test_refused_transaction(vectors: Any, changes: Any, message: str) -> None:
@@ -189,6 +191,40 @@ def test_refused_operation_and_amount(vectors: Any) -> None:
         check(vectors, "capture", operation="capture", amount="0.5000001")
     with pytest.raises(RefusedToSignError, match="no known RAIL0 function"):
         check(vectors, "void", operation="approve")
+
+
+def test_refused_amount_word(vectors: Any) -> None:
+    data = json.loads(vectors["transactions"]["capture"]["unsigned"])["data"]
+    for cut, message in (
+        (data[:-10], "too short to carry the capture amount"),
+        (data[:-1] + "g", "the calldata is not hex"),
+    ):
+        with pytest.raises(RefusedToSignError, match=message):
+            verify_unsigned_transaction(
+                tx_with(vectors, "capture", data=cut),
+                payment=vectors["payment"],
+                operation="capture",
+                amount="0.5",
+            )
+
+
+def test_integers_in_every_spelling(vectors: Any) -> None:
+    """The gateway's JSON may carry a quantity as a number, a decimal or a hex string."""
+    v = vectors["transactions"]["void"]
+    tx = json.loads(v["unsigned"])
+    for spell in (int, str, hex, lambda n: f" {n} ", float):
+        for value in (0, "0", "0x0", "", None, 0.0):
+            same = tx_with(
+                vectors,
+                "void",
+                value=value,
+                chain_id=spell(int(tx["chain_id"])),
+                gas_limit=spell(int(tx["gas_limit"])),
+            )
+            raw = sign_transaction(
+                same, vectors["private_key"], payment=vectors["payment"], operation="void"
+            )
+            assert raw == v["raw"]
 
 
 def test_refused_when_the_payment_cannot_be_compared(vectors: Any) -> None:
@@ -238,6 +274,7 @@ def test_not_json(vectors: Any) -> None:
         (("domain", "chainId"), 1, "scoped to chain 1"),
         (("domain", "verifyingContract"), OTHER, "against token"),
         (("domain",), None, "no domain or message"),
+        (("types",), None, "has no types"),
     ],
 )
 def test_refused_payload(vectors: Any, where: tuple[Any, ...], value: Any, message: str) -> None:
@@ -267,6 +304,8 @@ def test_refused_payload_expectation(vectors: Any) -> None:
         ({"value": 1}, {}, "attaches native currency"),
         ({"chain_id": 1}, {}, "targets chain 1"),
         ({"to": OTHER}, {}, "this payout's token is"),
+        ({"data": "0xzz"}, {}, "the calldata is not hex"),
+        ({"data": "0xa9059c"}, {}, "carries no function call"),
         ({"data": "0x095ea7b3" + "0" * 128}, {}, r"not transfer\(address,uint256\)"),
         ({"data": "0xa9059cbb" + "0" * 64}, {}, "too short for a transfer"),
         ({"data": "0xa9059cbb" + "0" * 130}, {}, "after the transfer's arguments"),
@@ -290,6 +329,24 @@ def test_refused_payout(vectors: Any, tx: Any, expected: Any, message: str) -> N
         expected = {"destination": {**base, **expected["destination"]}}
     with pytest.raises(RefusedToSignError, match=message):
         sign_payout_transaction(unsigned, vectors["private_key"], payout=payout, **expected)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("chain_id", None, "without the payout's chain_id"),
+        ("token", "USDC", 'token "USDC" is not an address'),
+        ("address", None, "destination address null is not an address"),
+        ("amount", "11.0", 'amount "11.0" is not base units'),
+        ("amount", "1", "moves 11000000 base units but the payout is for 1$"),
+    ],
+)
+def test_refused_when_the_payout_cannot_be_compared(
+    vectors: Any, field: str, value: Any, message: str
+) -> None:
+    payout = {**vectors["payout"]["payout"], field: value}
+    with pytest.raises(RefusedToSignError, match=message):
+        verify_payout_transaction(payout["unsigned_transaction"], payout=payout)
 
 
 def test_a_signed_payout_has_nothing_to_sign(vectors: Any) -> None:

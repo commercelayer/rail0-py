@@ -8,7 +8,7 @@ from ..core.http import HttpClient
 from ..core.paging import refuse_page, walk
 from ..core.path import path, query
 from ..core.polling import wait_until
-from ..crypto import PrivateKey
+from ..crypto import PrivateKey, Signer
 from ..signing import sign_payout_transaction
 from ..tx_verify import RefusedToSignError
 from .requests import (
@@ -132,7 +132,7 @@ class PayoutsResource:
     def sign_and_submit(
         self,
         payout: Payout,
-        private_key: PrivateKey,
+        private_key: PrivateKey | Signer,
         *,
         destination: Mapping[str, Any] | None = None,
         amount: str | None = None,
@@ -160,7 +160,7 @@ class PayoutsResource:
     def prepare_and_submit(
         self,
         params: PreparePayoutRequest,
-        private_key: PrivateKey,
+        private_key: PrivateKey | Signer,
         *,
         destination: Mapping[str, Any] | None = None,
         decimals: int | None = None,

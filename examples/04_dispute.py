@@ -30,5 +30,6 @@ with Rail0Client("https://api.rail0.xyz") as buyer:
         )
         buyer.payments.close_dispute(payment_id, {"signed_transaction": raw})
 
+    buyer.payments.wait_until_settled(payment_id)
     for dispute in buyer.payments.disputes(payment_id)["data"]:
         print(dispute.get("status"), dispute.get("reason_code"))

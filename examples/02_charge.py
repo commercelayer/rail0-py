@@ -21,8 +21,9 @@ with Rail0Client(BASE_URL) as buyer, Rail0Client(BASE_URL) as merchant:
             "token": "0x3600000000000000000000000000000000000000",  # USDC
             "payer": address_from_private_key(BUYER_KEY),
             "payee": address_from_private_key(MERCHANT_KEY),
-        },
-        idempotency_key="cart-1042",  # repeating the call returns the same payment
+        }
+        # When you may repeat the call, pass `idempotency_key=`, one per cart: the same key
+        # returns the same payment.
     )
     payment_id = created["rail0_id"]
     signature = sign_payment(BUYER_KEY, created, amount="25.00")
@@ -33,4 +34,6 @@ with Rail0Client(BASE_URL) as buyer, Rail0Client(BASE_URL) as merchant:
     raw = sign_transaction(
         prepared["unsigned_transaction"], MERCHANT_KEY, payment=payment, operation="charge"
     )
-    print(merchant.payments.charge(payment_id, {"signed_transaction": raw})["status"])
+    merchant.payments.charge(payment_id, {"signed_transaction": raw})
+    charged = merchant.payments.wait_until_settled(payment_id)
+    print(payment_id, charged["status"])  # settled does not mean successful: compare the status

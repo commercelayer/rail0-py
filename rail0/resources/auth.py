@@ -6,7 +6,7 @@ import datetime
 from typing import TypedDict, cast
 
 from ..core.http import HttpClient
-from ..crypto import PrivateKey, address_from_private_key, personal_sign
+from ..crypto import PrivateKey, Signer, personal_sign, signer_address
 from .types import Nonce, Session
 
 # One statement per purpose, and the gateway binds each to its own endpoint: a login proof, which
@@ -117,18 +117,20 @@ class AuthResource:
         self._http.set_auth_token(session["token"])
         return session
 
-    def login(self, private_key: PrivateKey, domain: str, chain_id: int = 1) -> Session:
+    def login(self, private_key: PrivateKey | Signer, domain: str, chain_id: int = 1) -> Session:
         """Nonce, message, signature and ``verify`` in one call.
 
         Args:
-            private_key: the wallet's key.
+            private_key: the wallet's key, or a ``Signer`` that holds it.
             domain: the gateway's host, e.g. ``"api.rail0.xyz"``.
             chain_id: 1, or a chain the gateway has active (422 ``siwe_chain_mismatch``).
         """
         proof = self._sign_proof(private_key, domain, chain_id, LOGIN_STATEMENT)
         return self.verify(proof["message"], proof["signature"])
 
-    def prove_address(self, private_key: PrivateKey, domain: str, chain_id: int = 1) -> SiweProof:
+    def prove_address(
+        self, private_key: PrivateKey | Signer, domain: str, chain_id: int = 1
+    ) -> SiweProof:
         """The proof ``wallets.create`` takes, signed with the key OF THE WALLET BEING ADDED.
 
         It does not sign this client in.
@@ -155,7 +157,7 @@ class AuthResource:
 
     def claim_with_key(
         self,
-        private_key: PrivateKey,
+        private_key: PrivateKey | Signer,
         domain: str,
         *,
         token: str,
@@ -193,7 +195,7 @@ class AuthResource:
         self._http.post("/auth/revoke", {"token": token}, expect=None)
 
     def revoke_all(
-        self, private_key: PrivateKey, domain: str, chain_id: int = 1
+        self, private_key: PrivateKey | Signer, domain: str, chain_id: int = 1
     ) -> RevokeAllResult:
         """POST /auth/revoke_all: end EVERY session of an address, this client's included.
 
@@ -203,11 +205,11 @@ class AuthResource:
         return cast(RevokeAllResult, self._http.post("/auth/revoke_all", proof))
 
     def _sign_proof(
-        self, private_key: PrivateKey, domain: str, chain_id: int, statement: str
+        self, private_key: PrivateKey | Signer, domain: str, chain_id: int, statement: str
     ) -> SiweProof:
         message = build_siwe_message(
             domain=domain.split(":")[0],  # the gateway matches the host alone
-            address=address_from_private_key(private_key),
+            address=signer_address(private_key),
             uri=f"http://{domain}",
             chain_id=chain_id,
             nonce=self.get_nonce()["nonce"],

@@ -28,6 +28,7 @@ from .core.http import (
 from .crypto import (
     PrivateKey,
     Signature,
+    Signer,
     address_from_private_key,
     personal_sign,
 )
@@ -111,6 +112,7 @@ __all__ = [
     "Rail0Client",
     "RefusedToSignError",
     "Signature",
+    "Signer",
     "StablecoinInfo",
     "UNRECOGNIZED_DISPUTE_REASON",
     "UnexpectedResponseError",

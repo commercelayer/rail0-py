@@ -9,6 +9,7 @@ from rail0 import (
     DISPUTE_OPEN_REASONS,
     chain_info,
     describe_error,
+    eip2612_tokens,
     eip3009_tokens,
     expected_webhook_signature,
     format_amount,
@@ -111,6 +112,7 @@ def test_stablecoins() -> None:
     assert ids["arc-testnet"] == 5042002
     assert ids["arc"] == 5042
     assert "USDC" in eip3009_tokens("arc-testnet")
+    assert all(t.eip2612 for t in eip2612_tokens("base").values())
     assert {s: (t.address, t.decimals) for s, t in eip3009_tokens("arc").items()} == {
         "USDC": ("0x3600000000000000000000000000000000000000", 6),
         "EURC": ("0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1", 6),

@@ -1,7 +1,8 @@
 """Off-chain signing: the EIP-3009 authorizations, and the transactions the gateway prepares.
 
 Every signer that takes something the gateway built checks it first (``tx_verify``) and raises
-``RefusedToSignError`` on a mismatch. There is no unchecked form.
+``RefusedToSignError`` on a mismatch. There is no unchecked form. ``private_key`` may be a
+``Signer`` in all of them, for a key held in a KMS.
 """
 
 from __future__ import annotations
@@ -12,10 +13,11 @@ from typing import Any
 from .crypto import (
     PrivateKey,
     Signature,
-    address_from_private_key,
+    Signer,
     hex_to_bytes,
     keccak256,
     sign_digest,
+    signer_address,
     strip_hex,
 )
 from .resources.requests import EIP712Domain
@@ -52,7 +54,7 @@ def _word(text: str, size: int) -> bytes:
 
 
 def _sign_authorization(
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     primary_type: str,
     domain: Mapping[str, Any],
     message: Mapping[str, Any],
@@ -77,7 +79,7 @@ def _sign_authorization(
 
 
 def sign_signing_payload(
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     payload: Mapping[str, Any] | None,
     *,
     payment: Mapping[str, Any],
@@ -89,7 +91,7 @@ def sign_signing_payload(
     ``amount`` are what it is checked against: see ``verify_signing_payload``.
     """
     checked = verify_signing_payload(
-        payload, payment=payment, amount=amount, signer=address_from_private_key(private_key)
+        payload, payment=payment, amount=amount, signer=signer_address(private_key)
     )
     return _sign_authorization(
         private_key, checked["primaryType"], checked["domain"], checked["message"]
@@ -97,7 +99,7 @@ def sign_signing_payload(
 
 
 def sign_payment(
-    private_key: PrivateKey, payment: Mapping[str, Any], *, amount: str | None = None
+    private_key: PrivateKey | Signer, payment: Mapping[str, Any], *, amount: str | None = None
 ) -> Signature:
     """The payer's signature on a payment just created.
 
@@ -114,7 +116,7 @@ def sign_payment(
 
 
 def sign_refund(
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     transaction: Mapping[str, Any],
     *,
     payment: Mapping[str, Any],
@@ -135,7 +137,7 @@ def sign_refund(
 
 
 def sign_transfer_with_authorization(
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     domain: EIP712Domain,
     *,
     from_: str,
@@ -154,7 +156,7 @@ def sign_transfer_with_authorization(
 
 
 def sign_receive_with_authorization(
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     domain: EIP712Domain,
     *,
     from_: str,
@@ -187,7 +189,7 @@ def _message(
 
 def sign_transaction(
     unsigned_transaction: str | None,
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     *,
     payment: Mapping[str, Any],
     operation: str,
@@ -213,14 +215,14 @@ def sign_transaction(
         operation=operation,
         amount=amount,
         max_fee_wei=max_fee_wei,
-        signer=address_from_private_key(private_key),
+        signer=signer_address(private_key),
     )
     return _sign_eip1559(tx, private_key)
 
 
 def sign_payout_transaction(
     unsigned_transaction: str | None,
-    private_key: PrivateKey,
+    private_key: PrivateKey | Signer,
     *,
     payout: Mapping[str, Any],
     destination: Mapping[str, Any] | None = None,
@@ -242,7 +244,7 @@ def sign_payout_transaction(
         decimals=decimals,
         max_amount=max_amount,
         max_fee_wei=max_fee_wei,
-        signer=address_from_private_key(private_key),
+        signer=signer_address(private_key),
     )
     return _sign_eip1559(tx, private_key)
 
@@ -271,7 +273,7 @@ def _rlp_length(length: int, offset: int) -> bytes:
     return bytes([offset + 55 + len(size)]) + size
 
 
-def _sign_eip1559(tx: Mapping[str, Any], private_key: PrivateKey) -> str:
+def _sign_eip1559(tx: Mapping[str, Any], private_key: PrivateKey | Signer) -> str:
     """The type-2 signer. Its callers have verified ``tx``, recipient included."""
     fields: list[_Rlp] = [
         _minimal(quantity(tx.get("chain_id"))),

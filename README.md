@@ -1,4 +1,4 @@
-# rail0
+# rail0-sdk
 
 Python SDK for the [RAIL0](https://github.com/commercelayer/rail0) stablecoin payment gateway: a typed client for its REST API, plus the client-side signing of authorizations (EIP-3009) and transactions (EIP-1559). It follows the [TypeScript SDK](https://github.com/commercelayer/rail0-ts), with Python names.
 
@@ -6,11 +6,11 @@ Requires Python 3.11 or later. The client is synchronous.
 
 ## Installation
 
-The package is not on PyPI yet:
-
 ```bash
-pip install git+https://github.com/commercelayer/rail0-py
+pip install rail0-sdk
 ```
+
+The package is imported as `rail0`.
 
 ## Quick start
 
@@ -292,7 +292,7 @@ The first release is made the same way. Its version must be greater than 0.1.0, 
 One-time settings (repository admins):
 
 - environment `release`, deployment limited to `main`;
-- on pypi.org, a pending trusted publisher for the project `rail0`: owner `commercelayer`, repository `rail0-py`, workflow `release.yml`, environment `release`. It creates the project at the first release, and does not reserve the name before it;
+- on pypi.org, a pending trusted publisher for the project `rail0-sdk`: owner `commercelayer`, repository `rail0-py`, workflow `release.yml`, environment `release`. It creates the project at the first release, and does not reserve the name before it;
 - a tag ruleset on `v*`: block updates and deletions, restrict creation to GitHub Actions and admins;
 - branch protection on `main`: a required review and the `check` job;
 - the secret `PIPELINE_SLACK_CHANNEL_WEBHOOK_URL`. Without it the release goes through and no message is posted.

@@ -32,4 +32,6 @@ with Rail0Client("https://api.rail0.xyz") as merchant:
         operation="refund",
         amount=amount,
     )
-    print(merchant.payments.refund(payment_id, {"signed_transaction": raw})["status"])
+    refund = merchant.payments.refund(payment_id, {"signed_transaction": raw})
+    merchant.payments.wait_until_settled(payment_id)
+    print(merchant.payments.get_transaction(payment_id, refund["id"])["status"])  # confirmed

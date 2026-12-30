@@ -43,6 +43,29 @@ def test_format_amount() -> None:
     assert format_amount("n/a", 6) == "n/a"
 
 
+def test_webhook_signature_during_a_rotation(vectors: Any) -> None:
+    v = vectors["webhook"]
+    body, timestamp, new = v["body"], v["timestamp"], v["secret"]
+    previous = expected_webhook_signature(body, timestamp, "old")
+
+    def ok(
+        secret: str, previous_signature: str | None = previous, now: int = int(timestamp)
+    ) -> bool:
+        return verify_webhook_signature(
+            body=body,
+            signature=v["signature"],
+            previous_signature=previous_signature,
+            timestamp=timestamp,
+            secret=secret,
+            now=now,
+        )
+
+    assert ok(new) and ok("old")
+    assert not ok("other")
+    assert not ok("old", None) and not ok("old", "è")
+    assert not ok("old", now=int(timestamp) + 301)
+
+
 def test_webhook_signature(vectors: Any) -> None:
     v = vectors["webhook"]
     now = int(v["timestamp"])

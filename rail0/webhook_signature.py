@@ -16,7 +16,7 @@ WEBHOOK_TOPIC_HEADER = "X-Rail0-Topic"
 WEBHOOK_TIMESTAMP_HEADER = "X-Rail0-Timestamp"
 WEBHOOK_SIGNATURE_HEADER = "X-Rail0-Signature"
 WEBHOOK_SIGNATURE_PREVIOUS_HEADER = "X-Rail0-Signature-Previous"
-"""Only after a rotation. Check it when the main header fails under the secret you deployed."""
+"""Only after a rotation. Pass it as ``previous_signature``."""
 
 WEBHOOK_TOLERANCE_SECONDS = 300
 """Accepted clock skew, in either direction. Same as the gateway's."""
@@ -28,6 +28,7 @@ def verify_webhook_signature(
     signature: str | None,
     timestamp: str | int | None,
     secret: str,
+    previous_signature: str | None = None,
     tolerance: int = WEBHOOK_TOLERANCE_SECONDS,
     now: float | None = None,
 ) -> bool:
@@ -43,11 +44,13 @@ def verify_webhook_signature(
         signature: the ``X-Rail0-Signature`` header.
         timestamp: the ``X-Rail0-Timestamp`` header.
         secret: the webhook's ``shared_secret``.
+        previous_signature: the ``X-Rail0-Signature-Previous`` header. The delivery passes when
+            either signature is ``secret``'s, so a rotation needs no change in the handler.
         tolerance: accepted clock skew in seconds.
         now: the clock, for tests.
     """
     # With a blank secret anyone can compute the digest.
-    if not secret or not signature or timestamp is None:
+    if not secret or timestamp is None:
         return False
     try:
         seconds = int(str(timestamp).strip())
@@ -57,8 +60,13 @@ def verify_webhook_signature(
         return False
     expected = expected_webhook_signature(body, timestamp, secret)
     # Compared as bytes: compare_digest raises on a non-ASCII str, which a header can carry.
-    given = signature.strip().lower().encode("utf-8", "surrogateescape")
-    return hmac.compare_digest(given, expected.encode())
+    return any(
+        hmac.compare_digest(
+            given.strip().lower().encode("utf-8", "surrogateescape"), expected.encode()
+        )
+        for given in (signature, previous_signature)
+        if given
+    )
 
 
 def expected_webhook_signature(body: str | bytes, timestamp: str | int, secret: str) -> str:

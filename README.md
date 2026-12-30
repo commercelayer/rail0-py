@@ -57,7 +57,9 @@ raw = sign_transaction(
     prepared["unsigned_transaction"], MERCHANT_KEY, payment=payment, operation="authorize"
 )
 merchant.payments.authorize(id, {"signed_transaction": raw})
-merchant.payments.wait_until_settled(id)  # look at its status: settled is not successful
+authorized = merchant.payments.wait_until_settled(id)
+if authorized["status"] != "authorized":  # settled is not successful
+    raise SystemExit(authorized["last_error_code"])
 
 # 3. The merchant captures, all or in part.
 prepared = merchant.payments.capture_prepare(id, "50.00")
@@ -69,11 +71,62 @@ raw = sign_transaction(
     amount="50.00",
 )
 merchant.payments.capture(id, {"signed_transaction": raw})
+print(merchant.payments.wait_until_settled(id)["status"])  # captured
 ```
 
 Runnable scripts are in [`examples/`](examples): authorize and capture, charge, refund, dispute, webhooks, payouts.
 
 Requests and answers are plain dicts, typed as `TypedDict`s: see [`requests.py`](rail0/resources/requests.py) and [`types.py`](rail0/resources/types.py).
+
+### More examples
+
+They go on with the clients, the keys and the imports of the quick start.
+
+**Charge**: one step, without escrow. The buyer creates the payment with `"mode": "charge"` and signs it in the same way, then the merchant charges it.
+
+```python
+payment = merchant.payments.get(id)
+prepared = merchant.payments.charge_prepare(id)
+raw = sign_transaction(
+    prepared["unsigned_transaction"], MERCHANT_KEY, payment=payment, operation="charge"
+)
+merchant.payments.charge(id, {"signed_transaction": raw})
+print(merchant.payments.wait_until_settled(id)["status"])  # charged
+```
+
+**Refund**, by the merchant, all or in part. It takes two signatures: the authorization, then the transaction.
+
+```python
+from rail0 import sign_refund
+
+payment = merchant.payments.get(id)
+phase1 = merchant.payments.refund_prepare(id, {"amount": "10.00"})
+signature = sign_refund(MERCHANT_KEY, phase1, payment=payment, amount="10.00")
+phase2 = merchant.payments.refund_prepare(
+    id, {"amount": "10.00", "signature": signature.to_hex(), "reason": "returned"}
+)
+raw = sign_transaction(
+    phase2["unsigned_transaction"],
+    MERCHANT_KEY,
+    payment=payment,
+    operation="refund",
+    amount="10.00",
+)
+merchant.payments.refund(id, {"signed_transaction": raw})
+print(merchant.payments.wait_until_settled(id)["refundable_amount"])
+```
+
+**Dispute**, by the buyer. It is a signal to the merchant and moves no money. `close_dispute_prepare` and `close_dispute` close it in the same way.
+
+```python
+payment = buyer.payments.get(id)
+prepared = buyer.payments.dispute_prepare(id, "not_received")
+raw = sign_transaction(
+    prepared["unsigned_transaction"], BUYER_KEY, payment=payment, operation="dispute"
+)
+buyer.payments.dispute(id, {"signed_transaction": raw})
+print(buyer.payments.wait_until_settled(id)["disputed"])  # True
+```
 
 ## Payment lifecycle
 

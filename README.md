@@ -12,6 +12,17 @@ pip install rail0-sdk
 
 The package is imported as `rail0`.
 
+## Gateways
+
+| | Base URL | Chain |
+| --- | --- | --- |
+| Test | `https://api.stg.rail0.xyz` | Arc Testnet (`5042002`), test funds only. Its data may be reset |
+| Production | `https://api.rail0.xyz` | Arc (`5042`). **Not open yet**: the address does not answer |
+
+The examples use the production address. Until it opens, put the test one in the base URL and in the sign-in domain (`api.stg.rail0.xyz`).
+
+The full API reference is each gateway's OpenAPI schema, at [`/openapi.json`](https://api.stg.rail0.xyz/openapi.json).
+
 ## Quick start
 
 Every `/payments` route needs a session, and each party acts from its own: the **buyer** creates and signs the payment, the **merchant** authorizes and captures it. So a flow has two clients.
@@ -46,8 +57,9 @@ raw = sign_transaction(
     prepared["unsigned_transaction"], MERCHANT_KEY, payment=payment, operation="authorize"
 )
 merchant.payments.authorize(id, {"signed_transaction": raw})
+merchant.payments.wait_until_settled(id)  # look at its status: settled is not successful
 
-# 3. Once it is confirmed, the merchant captures, all or in part.
+# 3. The merchant captures, all or in part.
 prepared = merchant.payments.capture_prepare(id, "50.00")
 raw = sign_transaction(
     prepared["unsigned_transaction"],
@@ -67,15 +79,16 @@ Requests and answers are plain dicts, typed as `TypedDict`s: see [`requests.py`]
 
 Every on-chain operation is a **prepare** (returns an `unsigned_transaction`) and a **submit** (answers at once: wait with `payments.wait_until_settled`).
 
-| Operation | Who | What it does |
-| --- | --- | --- |
-| `authorize` | merchant | Moves the funds to escrow |
-| `charge` | merchant | Takes the payment in one step, without escrow (mode `charge`) |
-| `capture` | merchant | Moves escrowed funds to the merchant, all or in part |
-| `void` | merchant | Returns the escrow to the buyer, only before any capture |
-| `release` | either | Returns what was not captured to the buyer, after the authorization expired |
-| `refund` | merchant | Returns captured or charged funds, all or in part |
-| `dispute`, `close_dispute` | buyer | Opens and closes a dispute. It moves no money |
+| Operation | Methods | Who | What it does |
+| --- | --- | --- | --- |
+| Authorize | `authorize_prepare`, `authorize` | merchant | Moves the funds to escrow |
+| Charge | `charge_prepare`, `charge` | merchant | Takes the payment in one step, without escrow (mode `charge`) |
+| Capture | `capture_prepare`, `capture` | merchant | Moves escrowed funds to the merchant, all or in part |
+| Void | `void_prepare`, `void` | merchant | Returns the escrow to the buyer, only before any capture |
+| Release | `release_prepare`, `release` | either | Returns what was not captured to the buyer, after the authorization expired |
+| Refund | `refund_prepare`, `refund` | merchant | Returns captured or charged funds, all or in part |
+| Dispute | `dispute_prepare`, `dispute` | buyer | Opens a dispute. It moves no money |
+| Close dispute | `close_dispute_prepare`, `close_dispute` | buyer | Closes it |
 
 A **refund** has two prepares: the first returns a `signing_payload`, the second takes its signature and returns the transaction ([example](examples/03_refund.py)).
 
@@ -118,8 +131,37 @@ format_amount("1500000", 6)  # "1.5"
 
 - `amount` is required for a capture and a refund. Pass it to `sign_payment` too.
 - The recipient is compared with the payment's `rail0_contract`, which comes from the same gateway: pin the contract address yourself if you need more.
-- `max_fee_wei` caps the network fee, on `sign_transaction`, `sign_payout_transaction` and the payout helpers. It is compared with gas limit × maximum fee per gas, in the base unit of the chain's native token. On Arc that is USDC with 18 decimals: `max_fee_wei=50000000000000000` is 0.05 USDC. Without it the fee is not checked.
-- For a key that is not local (a KMS, a browser wallet), run the checks alone: `verify_signing_payload`, `verify_unsigned_transaction`, `verify_payout_transaction`.
+- `max_fee_wei` caps the network fee, on `sign_transaction`, `sign_payout_transaction` and the payout helpers. It is compared with gas limit × maximum fee per gas, in the base unit of the chain's native token. On Arc that is USDC with 18 decimals: `max_fee_wei=200000000000000000` is 0.20 USDC. Leave a margin: a busy chain raises the maximum, and a limit that is too low refuses to sign. Without it the fee is not checked.
+- For a wallet that signs and sends by itself (a browser wallet), run the checks alone: `verify_signing_payload`, `verify_unsigned_transaction`, `verify_payout_transaction`.
+
+### Keys held elsewhere: KMS, HSM, remote signer
+
+The private key never has to be in your process. Every function above, and every method that takes a key (`auth.login`, `prove_address`, `claim_with_key`, `revoke_all`, `payouts.sign_and_submit`, `payouts.prepare_and_submit`), accepts a **signer** in its place: an object with an `address` and a `sign_digest`.
+
+```python
+class KmsSigner:
+    def __init__(self, client, key_id: str, address: str) -> None:
+        self.client, self.key_id, self.address = client, key_id, address
+
+    def sign_digest(self, digest: bytes) -> bytes:
+        # Already hashed: sign it as it is. AWS KMS, on an ECC_SECG_P256K1 key:
+        answer = self.client.sign(
+            KeyId=self.key_id,
+            Message=digest,
+            MessageType="DIGEST",
+            SigningAlgorithm="ECDSA_SHA_256",
+        )
+        return answer["Signature"]
+
+
+kms = KmsSigner(boto3.client("kms"), "alias/rail0", "0x…")  # the address of the key
+merchant.auth.login(kms, "api.rail0.xyz")
+raw = sign_transaction(
+    prepared["unsigned_transaction"], kms, payment=payment, operation="authorize"
+)
+```
+
+It may answer DER, `r‖s` or `r‖s‖v`, as bytes or hex: the recovery id and the low `s` are worked out here. The checks run first, so what fails them never reaches the signer. Every signature is compared with `address`: a wrong key, or a service that hashes the digest again, raises a `ValueError` here instead of failing at the gateway. What the signer raises is passed on as it is.
 
 ## Client
 
@@ -142,11 +184,13 @@ The client keeps its connections open: use it in a `with`, or `close()` it.
 
 `retry_on_429` covers writes too, because the gateway refuses those requests before running them. It is off by default since the wait blocks the caller.
 
+`set_auth_token(token)` installs a session you kept, and `set_auth_token(None)` removes it.
+
 `logger=debug_logger` prints every request with its bodies. Tokens, secrets, signatures and signed messages and transactions are masked. Use it only in development. A logger of your own gets the **real** bodies, secrets included. An exception it raises is ignored: it never changes the outcome of a request.
 
 ### Sessions
 
-`auth.login(key, domain)` signs in and installs the token on the client. With a wallet elsewhere, build the text with `build_siwe_message` and pass its signature to `auth.verify`, which installs the token too. Use a client per signed-in wallet.
+`auth.login(key, domain)` signs in and installs the token on the client. With a wallet that signs messages itself, build the text (`LOGIN_STATEMENT` is the statement of a login) with `build_siwe_message` and pass its signature to `auth.verify`, which installs the token too. Use a client per signed-in wallet.
 
 `auth.logout()` ends the client's session, `auth.revoke(token)` any token you hold, `auth.revoke_all(key, domain)` every session of a wallet.
 
@@ -160,7 +204,7 @@ session = client.auth.claim_with_key(
 )
 ```
 
-The claim is signed by the wallet the sign-up named. It creates the account and signs the client in, as `login` does. With a wallet elsewhere, sign a message with `CLAIM_STATEMENT` and pass it to `auth.claim`. Both calls are sent without the client's session. `signup` is a 404 where the gateway has sign-ups off.
+The claim is signed by the wallet the sign-up named. It creates the account and signs the client in, as `login` does. With a wallet that signs messages itself, sign one with `CLAIM_STATEMENT` and pass it to `auth.claim`. Both calls are sent without the client's session. `signup` is a 404 where the gateway has sign-ups off.
 
 ### Errors
 
@@ -173,7 +217,7 @@ except Rail0ApiError as err:
     err.status  # 422
     err.code  # "amount_exceeds_capturable": branch on this one
     err.detail  # a sentence for the user, also str(err)
-    err.hint  # what to do next, when the SDK knows it
+    err.hint  # what to do next, when the SDK knows it: also describe_error(code)
     err.retry_after  # seconds, on a 429
     err.body  # the whole answer: payout_in_progress adds the payout_id, for example
 ```
@@ -229,7 +273,7 @@ valid = verify_webhook_signature(
 )
 ```
 
-It never raises: answer 401 when it is false. After `rotate_secret`, deliveries also carry `X-Rail0-Signature-Previous`, signed with the old secret for a while: with both headers passed, the delivery is valid under either secret ([example](examples/05_webhooks.py)).
+It never raises: answer 401 when it is false. A delivery older than 5 minutes is refused. The header names are constants too: `WEBHOOK_SIGNATURE_HEADER`, `WEBHOOK_SIGNATURE_PREVIOUS_HEADER`, `WEBHOOK_TIMESTAMP_HEADER`, `WEBHOOK_TOPIC_HEADER`. After `rotate_secret`, deliveries also carry `X-Rail0-Signature-Previous`, signed with the old secret for a while: with both headers passed, the delivery is valid under either secret ([example](examples/05_webhooks.py)).
 
 ### Payouts
 
@@ -247,7 +291,7 @@ except PayoutSubmitError as err:
     payout = client.payouts.get(err.payout_id)  # signed: it may be on its way
 ```
 
-Preparing another payout after a `PayoutSubmitError` can pay twice. A destination must be confirmed with a proof transfer first ([example](examples/06_payouts.py)).
+Preparing another payout after a `PayoutSubmitError` can pay twice. Show `PAYOUT_DETAILS_CONFIRMATION` to the merchant before creating a destination, and confirm it with a proof transfer before paying it ([example](examples/06_payouts.py)).
 
 ### Dispute reasons
 
@@ -287,12 +331,10 @@ A release is an approved pull request: merging it is what publishes. The flow is
 
 The `New release version` check stays red on a pull request into `main` until it carries a new version. A merge that does not change the version releases nothing. If a run stops halfway, Actions → release → Run workflow, on `main`, resumes it: what is already published or tagged is skipped.
 
-The first release is made the same way. Its version must be greater than 0.1.0, which was never published.
-
 One-time settings (repository admins):
 
-- environment `release`, deployment limited to `main`;
-- on pypi.org, a pending trusted publisher for the project `rail0-sdk`: owner `commercelayer`, repository `rail0-py`, workflow `release.yml`, environment `release`. It creates the project at the first release, and does not reserve the name before it;
+- environment `release`, which the workflow creates at its first run;
+- on pypi.org, the trusted publisher of `rail0-sdk`: owner `commercelayer`, repository `rail0-py`, workflow `release.yml`, environment `release`;
 - a tag ruleset on `v*`: block updates and deletions, restrict creation to GitHub Actions and admins;
 - branch protection on `main`: a required review and the `check` job;
 - the secret `PIPELINE_SLACK_CHANNEL_WEBHOOK_URL`. Without it the release goes through and no message is posted.

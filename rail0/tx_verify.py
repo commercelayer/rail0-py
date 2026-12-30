@@ -185,7 +185,7 @@ def verify_unsigned_transaction(
         amount: the human decimal passed to the prepare. Required for capture and refund.
         max_fee_wei: the most the network fee may reach (gas limit × maximum fee per gas), in
             the base unit of the chain's native token. On Arc that is USDC with 18 decimals:
-            0.05 USDC is 50000000000000000. Not checked when omitted.
+            0.20 USDC is 200000000000000000. Not checked when omitted.
         signer: the signing key's address.
     """
     if unsigned_transaction is None:

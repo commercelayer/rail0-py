@@ -23,16 +23,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         # The raw bytes: the signature does not survive a parse and a re-serialization.
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        # After a rotation the second header is signed with the old secret, so deliveries keep
-        # verifying here until the new one is deployed.
-        valid = any(
-            verify_webhook_signature(
-                body=body,
-                signature=self.headers[header],
-                timestamp=self.headers[WEBHOOK_TIMESTAMP_HEADER],
-                secret=SECRET,
-            )
-            for header in (WEBHOOK_SIGNATURE_HEADER, WEBHOOK_SIGNATURE_PREVIOUS_HEADER)
+        valid = verify_webhook_signature(
+            body=body,
+            signature=self.headers[WEBHOOK_SIGNATURE_HEADER],
+            # Sent after a rotation, signed with the old secret: deliveries keep verifying here
+            # until the new one is deployed.
+            previous_signature=self.headers[WEBHOOK_SIGNATURE_PREVIOUS_HEADER],
+            timestamp=self.headers[WEBHOOK_TIMESTAMP_HEADER],
+            secret=SECRET,
         )
         if valid:
             event = json.loads(body)

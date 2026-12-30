@@ -223,12 +223,13 @@ from rail0 import verify_webhook_signature
 valid = verify_webhook_signature(
     body=raw_body,  # the bytes received, before any parsing
     signature=headers.get("X-Rail0-Signature"),
+    previous_signature=headers.get("X-Rail0-Signature-Previous"),  # during a rotation
     timestamp=headers.get("X-Rail0-Timestamp"),
     secret=shared_secret,
 )
 ```
 
-It never raises: answer 401 when it is false. After `rotate_secret`, deliveries also carry `X-Rail0-Signature-Previous`, signed with the old secret for a while ([example](examples/05_webhooks.py)).
+It never raises: answer 401 when it is false. After `rotate_secret`, deliveries also carry `X-Rail0-Signature-Previous`, signed with the old secret for a while: with both headers passed, the delivery is valid under either secret ([example](examples/05_webhooks.py)).
 
 ### Payouts
 
